@@ -1,0 +1,7 @@
+﻿{
+  "appId": "nc.perso.meteopacifique",
+  "appName": "Météo Pacifique",
+  "webDir": "dist",
+  "backgroundColor": "#0b1822",
+  "android": { "allowMixedContent": false }
+}
