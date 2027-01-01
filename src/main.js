@@ -10,6 +10,7 @@ import { drawMeteogram, localDate } from './meteogram.js';
 import { DetailTable } from './table.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { units, OPTIONS, setUnit, fmt, label } from './units.js';
+import { Tracks, loadTracks } from './tracks.js';
 
 // MapLibre 6 charge son worker depuis un fichier séparé : on le fait emballer par Vite (sinon absent du build)
 setWorkerUrl(new URL(workerUrl, document.baseURI).href);
@@ -26,7 +27,9 @@ const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août'
 
 const state = { tab: 'num', t: 0, layer: LAYERS[0], playing: false, particles: true, iso: true, series: null, mg: null };
 let modelId = 'gfs';
-let F, geo, map, view, overlay, parts, table, moving = false, token = 0;
+let F, geo, map, view, overlay, parts, table, tracks, moving = false, token = 0;
+const pref = (k, d) => { try { const v = localStorage.getItem(`meteo.${k}`); return v === null ? d : v === '1'; } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(`meteo.${k}`, v ? '1' : '0'); } catch { /* stockage indisponible */ } };
 
 function fmtLocal(t, withDay = true) {
   const d = localDate(F.runMs, t);
@@ -46,7 +49,8 @@ function recompute() {
   return true;
 }
 
-function redraw(fast = false) { overlay.draw(fast); }
+function redraw(fast = false) { overlay.draw(fast); tracks?.draw(); }
+function updateTracks() { tracks?.update(F.runMs, state.t, fmtLocal(state.t)); }
 
 const PXH = 6;                                     // pixels par heure sur la bande de temps
 function updateLabels() {
@@ -60,6 +64,7 @@ async function setTime(t, { keepPlaying = false } = {}) {
   state.t = Math.min(Math.max(t, 0), F.maxH);
   if (!keepPlaying && state.playing) togglePlay(false);
   updateLabels();
+  updateTracks();
   const mine = ++token;
   await F.ensure(state.t);
   if (mine !== token) return;
@@ -158,6 +163,7 @@ function frame(now) {
     if (nt > F.maxH) nt = 0;
     if (F.ready(nt)) {
       state.t = nt; updateLabels();
+      if (now - lastPaint > 70) updateTracks();
       if (now - lastPaint > 70) { lastPaint = now; if (recompute()) redraw(); if (state.series) paintMeteogram(); }
     }
     F.ensure(Math.min(nt + 4, F.maxH));            // décode à l'avance
@@ -248,6 +254,9 @@ function renderSettings() {
     const off = id === 'arome';
     return `<label class="model ${off ? 'off' : id === modelId ? 'on' : ''}"><input type="radio" name="model" value="${id}" ${id === modelId ? 'checked' : ''} ${off ? 'disabled' : ''} /><span>${name}</span><small>${st}</small></label>`;
   }).join('');
+  $('trackrows').innerHTML = `<label class="model ${tracks?.on ? 'on' : ''}"><input type="checkbox" name="tk-on" ${tracks?.on ? 'checked' : ''} /><span>Trajectoires de cyclones</span><small>ECMWF</small></label>`
+    + `<label class="model ${tracks?.showEns ? 'on' : ''} ${tracks?.on ? '' : 'off'}"><input type="checkbox" name="tk-ens" ${tracks?.showEns ? 'checked' : ''} ${tracks?.on ? '' : 'disabled'} /><span>Ensemble (50 membres)</span><small>incertitude</small></label>`
+    + `<p class="note" id="tk-note">${tracks ? tracks.summary() : ''}</p>`;
   $('unitrows').innerHTML = Object.keys(OPTIONS).map((k) =>
     `<div class="urow"><span>${UNIT_TITLES[k]}</span><div class="seg">${OPTIONS[k].map(([v, t]) =>
       `<button data-k="${k}" data-v="${v}" class="${units[k] === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`).join('');
@@ -331,8 +340,13 @@ async function init() {
   overlay = new Overlay($('ov'), view, geo);
   overlay.setForecast(F);
   parts = new Particles($('pt'), view);
+  tracks = new Tracks($('tk'), view);
+  tracks.on = pref('tk.on', true); tracks.showEns = pref('tk.ens', false);
+  loadTracks([...(REMOTE ? [`${REMOTE}tracks.json`] : []), `${BASE}data/tracks.json`])
+    .then((d) => { tracks.setData(d); updateTracks(); renderSettings(); })
+    .catch(() => { /* pas de trajectoires : la couche reste vide */ });
 
-  const resize = () => { overlay.resize(); parts.resize(); redraw(); };
+  const resize = () => { overlay.resize(); parts.resize(); tracks.resize(); redraw(); };
   window.addEventListener('resize', () => { map.resize(); resize(); });
   await new Promise((res) => (map.loaded() ? res() : map.once('load', res)));
   resize();
@@ -383,6 +397,11 @@ async function init() {
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
   $('settings').addEventListener('click', (e) => {
     if (e.target === $('settings')) { $('settings').hidden = true; return; }
+    const ck = e.target.closest('input[name=tk-on], input[name=tk-ens]');
+    if (ck) {
+      if (ck.name === 'tk-on') { tracks.on = ck.checked; setPref('tk.on', ck.checked); } else { tracks.showEns = ck.checked; setPref('tk.ens', ck.checked); }
+      tracks.draw(); renderSettings(); return;
+    }
     const r = e.target.closest('input[name=model]');
     if (r) { switchModel(r.value); return; }
     const b = e.target.closest('.seg button');
@@ -469,4 +488,4 @@ async function switchModel(id) {
 }
 
 init();
-window.__meteo = { get F() { return F; }, state, get map() { return map; }, get overlay() { return overlay; }, setTime, setLayer, openPoint };
+window.__meteo = { get F() { return F; }, state, get map() { return map; }, get overlay() { return overlay; }, get tracks() { return tracks; }, setTime, setLayer, openPoint };
