@@ -77,11 +77,12 @@ function isoSegments(p, ni, nj, level) {
 }
 
 /** Centres d'action (dépressions / anticyclones) : extrema stricts sur un rayon de ~4°. */
-function pressureCentres(p, ni, nj) {
-  const R = 16, step = 2, res = [];
+function pressureCentres(p, ni, nj, dlon = 0.25) {
+  // rayon ~4° (ou 18 % de la largeur du domaine pour les petits modèles régionaux), exprimé en mailles
+  const R = Math.max(8, Math.round(Math.min(4, 0.18 * ni * dlon) / dlon)), step = Math.max(2, Math.round(R / 8)), sub = step, res = [];
   const isExtremum = (i, j, v, low) => {
-    for (let dj = -R; dj <= R; dj += 2) {
-      for (let di = -R; di <= R; di += 2) {
+    for (let dj = -R; dj <= R; dj += sub) {
+      for (let di = -R; di <= R; di += sub) {
         const q = p[(j + dj) * ni + i + di];
         if (low ? q < v : q > v) return false;
       }
@@ -146,7 +147,7 @@ export class Overlay {
         const segs = isoSegments(p, g.ni, g.nj, lv);
         if (segs.length) levels.push({ lv, segs });
       }
-      entry = { levels, centres: pressureCentres(p, g.ni, g.nj) };
+      entry = { levels, centres: pressureCentres(p, g.ni, g.nj, Math.abs(g.dlon)) };
       this.isoCache.set(hour, entry);
       if (this.isoCache.size > 20) this.isoCache.delete(this.isoCache.keys().next().value);
     }

@@ -246,12 +246,12 @@ const MODELS = [
   ['gfs', 'GFS 0,25° (NOAA)', 'jusqu\'à 10 jours'],
   ['ecmwf', 'ECMWF IFS 0,25°', 'jusqu\'à 10 jours'],
   ['icon', 'ICON 13 km (DWD)', 'jusqu\'à 7 jours'],
-  ['arome', 'AROME Nouvelle-Calédonie', 'à étudier'],
+  ['arome', 'AROME Nouvelle-Calédonie 2,5 km', 'Calédonie, 48 h'],
 ];
 
 function renderSettings() {
   $('models').innerHTML = MODELS.map(([id, name, st]) => {
-    const off = id === 'arome';
+    const off = false;
     return `<label class="model ${off ? 'off' : id === modelId ? 'on' : ''}"><input type="radio" name="model" value="${id}" ${id === modelId ? 'checked' : ''} ${off ? 'disabled' : ''} /><span>${name}</span><small>${st}</small></label>`;
   }).join('');
   $('trackrows').innerHTML = `<label class="model ${tracks?.on ? 'on' : ''}"><input type="checkbox" name="tk-on" ${tracks?.on ? 'checked' : ''} /><span>Trajectoires de cyclones</span><small>ECMWF</small></label>`
@@ -481,6 +481,7 @@ async function switchModel(id) {
   overlay.setForecast(F);
   $('runinfo').textContent = `${F.m.label} · run du ${fmtLocal(0)} (Nouméa)`;
   state.t = Math.min(state.t, F.maxH);
+  if (id === 'arome') map.flyTo({ center: NC.center, zoom: NC.zoom });
   buildDays(); updateAvailability(); renderSettings(); buildLegend();
   await setTime(state.t);
   if (!$('sheet').hidden && state.pt) openPoint(state.pt.lon, state.pt.lat, state.pt.place);
