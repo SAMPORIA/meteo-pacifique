@@ -170,3 +170,9 @@ body:has(#sheet:not([hidden])) #fab button svg { width: 20px; height: 20px; }
 /* Trajectoires de cyclones */
 #settings input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--acc); }
 #settings .note { margin: 6px 0 0; }
+
+/* meteoblue dans le tableau */
+.r-mb th.mbh { background: #2a2414; border-top: 2px solid #d9a441; }
+.r-mb th.mbh span { color: #f2c46b; font-weight: 650; font-size: 11px; }
+.r-mb td.mbname { text-align: left; padding: 6px 10px; border-top: 2px solid #d9a441; background: rgba(217, 164, 65, 0.10); color: #f2c46b; font-size: 12px; white-space: nowrap; }
+.r-mb td.mbname::before { content: 'Prévisions meteoblue pour '; color: var(--dim); }

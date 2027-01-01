@@ -46,6 +46,13 @@ jobs:
         continue-on-error: true
         run: python pipeline/arome.py --out public/data
 
+      # Clé meteoblue : secret METEOBLUE_KEY du dépôt (Settings > Secrets and variables > Actions)
+      - name: meteoblue (prévisions par point)
+        continue-on-error: true
+        env:
+          METEOBLUE_KEY: ${{ secrets.METEOBLUE_KEY }}
+        run: python pipeline/meteoblue.py --out public/data
+
       - name: Trajectoires de cyclones (ECMWF)
         continue-on-error: true
         run: python pipeline/tracks.py --out public/data

@@ -11,6 +11,7 @@ import { DetailTable } from './table.js';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { units, OPTIONS, setUnit, fmt, label } from './units.js';
 import { Tracks, loadTracks } from './tracks.js';
+import { loadMeteoblue, nearest, align } from './meteoblue.js';
 
 // MapLibre 6 charge son worker depuis un fichier séparé : on le fait emballer par Vite (sinon absent du build)
 setWorkerUrl(new URL(workerUrl, document.baseURI).href);
@@ -232,7 +233,10 @@ async function openPoint(lon, lat, place = null) {
   if (!F.inDomain(lon, lat)) { $('sheet-sub').textContent = 'Hors de la zone de prévision'; $('tablewrap').innerHTML = ''; $('daystrip').innerHTML = ''; return; }
   try {
     state.series = await F.series(lon, lat);
-    table.render(F, state.series);
+    state.mbDoc = await loadMeteoblue([...(REMOTE ? [`${REMOTE}meteoblue/places.json`] : []), `${BASE}data/meteoblue/places.json`]);
+    const mp = nearest(state.mbDoc, lon, lat);
+    state.mb = mp ? align(F, state.series.hours, mp) : null;
+    table.render(F, state.series, state.mb);
     table.highlight(state.t);
     paintMeteogram();
   } catch (e) { $('sheet-sub').textContent = `Erreur : ${e.message}`; }
@@ -272,7 +276,7 @@ function toast(msg) {
 function onUnitsChanged() {
   pushUnits();
   buildLegend();
-  if (state.series) { table.render(F, state.series); table.highlight(state.t, false); paintMeteogram(); }
+  if (state.series) { table.render(F, state.series, state.mb); table.highlight(state.t, false); paintMeteogram(); }
 }
 
 // ---------------------------------------------------------------- recherche ----
