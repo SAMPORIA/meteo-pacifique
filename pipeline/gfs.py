@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Télécharge le dernier run GFS complet, le découpe sur le Pacifique Sud
 et l'écrit sous forme de fichiers statiques compacts pour l'application.
 
@@ -182,6 +182,77 @@ def quantize(arr: np.ndarray, scale: float) -> np.ndarray:
     return q.astype("<i2")
 
 
+GFS_KEYS = {v[0]: v[1] for v in VARS}
+
+
+def publish(decoded, hours, run, root, *, model, label, attribution, keys, precip_scale=1.0, unavailable=()):
+    """Quantifie et écrit un run décodé (même format pour tous les modèles)."""
+    run_id = f"{run:%Y%m%d%H}"
+    run_dir = root / run_id
+    manifest_path = root / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    grid = next(g for _, g in decoded if g)
+
+    # Pluie : cumul depuis le début du run, reconstitué puis différencié entre échéances.
+    cumul: dict[int, np.ndarray] = {0: np.zeros((grid["nj"], grid["ni"]), np.float32)}
+    for (d, _), h in zip(decoded, hours):
+        if h == 0:
+            continue
+        windows = sorted(d["precip"].items(), key=lambda kv: kv[0][0])  # privilégie début=0
+        for (start, end), arr in windows:
+            if end == h and start in cumul:
+                cumul[h] = cumul[start] + arr * precip_scale
+                break
+        else:
+            cumul[h] = cumul[max(k for k in cumul if k < h)]  # pas de donnée : cumul inchangé
+    precip_int: dict[int, np.ndarray] = {0: None}  # type: ignore[assignment]
+    for prev, h in zip(hours, hours[1:]):
+        precip_int[h] = np.maximum(cumul[h] - cumul[prev], 0)
+
+    for (d, _), h in zip(decoded, hours):
+        planes = []
+        for vid, _key, scale, offset, _unit in VARS:
+            if vid == "precip":
+                arr = precip_int.get(h)
+                arr = np.full((grid["nj"], grid["ni"]), np.nan, np.float32) if arr is None else arr
+            else:
+                arr = d["fields"].get(keys.get(vid))
+                if arr is None:
+                    arr = np.full((grid["nj"], grid["ni"]), np.nan, np.float32)
+                elif vid == "prmsl":
+                    arr = arr / 100.0           # Pa -> hPa
+                elif vid == "t2m":
+                    arr = arr - 273.15          # K -> °C
+            planes.append(quantize(arr + offset, scale))
+        blob = b"".join(p.tobytes() for p in planes)
+        (run_dir / f"f{h:03d}.bin.gz").write_bytes(gzip.compress(blob, 9))
+
+    manifest = {
+        "model": model,
+        "label": label,
+        "run_id": run_id,
+        "run": run.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "grid": grid,
+        "hours": hours,
+        "vars": [{"id": v[0], "scale": v[2], "offset": v[3], "unit": v[4]} for v in VARS],
+        "missing": MISSING,
+        "path": f"{run_id}/f{{hhh}}.bin.gz",
+        "attribution": attribution,
+        "unavailable": list(unavailable),
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=1), "utf-8")
+
+    # Ménage : on garde le run courant et le précédent.
+    old = sorted(p for p in root.iterdir() if p.is_dir() and p.name != run_id)
+    for p in old[:-1]:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+    total = sum(f.stat().st_size for f in run_dir.iterdir())
+    print(f"OK : {len(hours)} fichiers, {total / 1e6:.1f} Mo -> {run_dir}")
+
+
 # ------------------------------------------------------------------- main ----
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -220,64 +291,8 @@ def main() -> int:
     print(f"Téléchargé {sum(len(b) for b in raw) / 1e6:.0f} Mo en {time.time() - t0:.0f} s")
 
     decoded = [decode(b) for b in raw]
-    grid = next(g for _, g in decoded if g)
-
-    # Pluie : cumul depuis le début du run, reconstitué puis différencié entre échéances.
-    cumul: dict[int, np.ndarray] = {0: np.zeros((grid["nj"], grid["ni"]), np.float32)}
-    for (d, _), h in zip(decoded, hours):
-        if h == 0:
-            continue
-        windows = sorted(d["precip"].items(), key=lambda kv: kv[0][0])  # privilégie début=0
-        for (start, end), arr in windows:
-            if end == h and start in cumul:
-                cumul[h] = cumul[start] + arr
-                break
-        else:
-            cumul[h] = cumul[max(k for k in cumul if k < h)]  # pas de donnée : cumul inchangé
-    precip_int: dict[int, np.ndarray] = {0: None}  # type: ignore[assignment]
-    for prev, h in zip(hours, hours[1:]):
-        precip_int[h] = np.maximum(cumul[h] - cumul[prev], 0)
-
-    for (d, _), h in zip(decoded, hours):
-        planes = []
-        for vid, key, scale, offset, _unit in VARS:
-            if vid == "precip":
-                arr = precip_int.get(h)
-                arr = np.full((grid["nj"], grid["ni"]), np.nan, np.float32) if arr is None else arr
-            else:
-                arr = d["fields"].get(key)
-                if arr is None:
-                    arr = np.full((grid["nj"], grid["ni"]), np.nan, np.float32)
-                elif vid == "prmsl":
-                    arr = arr / 100.0           # Pa -> hPa
-                elif vid == "t2m":
-                    arr = arr - 273.15          # K -> °C
-            planes.append(quantize(arr + offset, scale))
-        blob = b"".join(p.tobytes() for p in planes)
-        (run_dir / f"f{h:03d}.bin.gz").write_bytes(gzip.compress(blob, 9))
-
-    manifest = {
-        "model": "gfs",
-        "label": "GFS 0,25° (NOAA)",
-        "run_id": run_id,
-        "run": run.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "grid": grid,
-        "hours": hours,
-        "vars": [{"id": v[0], "scale": v[2], "offset": v[3], "unit": v[4]} for v in VARS],
-        "missing": MISSING,
-        "path": f"{run_id}/f{{hhh}}.bin.gz",
-        "attribution": "NOAA/NCEP GFS (domaine public)",
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=1), "utf-8")
-
-    # Ménage : on garde le run courant et le précédent.
-    old = sorted(p for p in root.iterdir() if p.is_dir() and p.name != run_id)
-    for p in old[:-1]:
-        shutil.rmtree(p, ignore_errors=True)
-
-    total = sum(f.stat().st_size for f in run_dir.iterdir())
-    print(f"OK : {len(hours)} fichiers, {total / 1e6:.1f} Mo -> {run_dir}")
+    publish(decoded, hours, run, root, model="gfs", label="GFS 0,25° (NOAA)",
+            attribution="NOAA/NCEP GFS (domaine public)", keys=GFS_KEYS)
     return 0
 
 

@@ -1,4 +1,5 @@
-import { Map as MLMap } from 'maplibre-gl';
+import { Map as MLMap, setWorkerUrl } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { loadForecast } from './data.js';
@@ -7,17 +8,24 @@ import { LAYERS } from './layers.js';
 import { View, Overlay, Particles } from './overlay.js';
 import { drawMeteogram, localDate } from './meteogram.js';
 import { DetailTable } from './table.js';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { units, OPTIONS, setUnit, fmt, label } from './units.js';
 
+// MapLibre 6 charge son worker depuis un fichier séparé : on le fait emballer par Vite (sinon absent du build)
+setWorkerUrl(new URL(workerUrl, document.baseURI).href);
+const NATIVE = Capacitor.isNativePlatform();
+const Widget = NATIVE ? registerPlugin('MeteoWidget') : null;
 const $ = (id) => document.getElementById(id);
 const BASE = import.meta.env.BASE_URL;
-const REMOTE = import.meta.env.VITE_DATA_URL;          // ex. https://meteo.example.com/data/gfs/
-const DATA_BASES = [...(REMOTE ? [REMOTE] : []), `${BASE}data/gfs/`];
+const REMOTE = import.meta.env.VITE_DATA_URL;          // ex. https://meteo.example.com/data/  (dossier qui contient gfs/, ecmwf/, icon/)
+const basesFor = (id) => [...(REMOTE ? [`${REMOTE}${id}/`] : []), `${BASE}data/${id}/`];
 const NC = { center: [165.7, -21.3], zoom: 5.6 };
 const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+const JOURS_LONGS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
 const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
 const state = { tab: 'num', t: 0, layer: LAYERS[0], playing: false, particles: true, iso: true, series: null, mg: null };
+let modelId = 'gfs';
 let F, geo, map, view, overlay, parts, table, moving = false, token = 0;
 
 function fmtLocal(t, withDay = true) {
@@ -40,10 +48,12 @@ function recompute() {
 
 function redraw(fast = false) { overlay.draw(fast); }
 
+const PXH = 6;                                     // pixels par heure sur la bande de temps
 function updateLabels() {
-  $('tmain').textContent = fmtLocal(state.t);
-  $('tsub').textContent = `+${Math.round(state.t)} h`;
-  $('slider').value = state.t;
+  $('tmain').textContent = fmtLocal(state.t, false);
+  $('tsub').textContent = fmtLocal(state.t).replace(/ \d\d:\d\d$/, '');
+  const x = state.t * PXH;
+  if (Math.abs($('tl').scrollLeft - x) > 0.6) $('tl').scrollLeft = x;
 }
 
 async function setTime(t, { keepPlaying = false } = {}) {
@@ -81,15 +91,54 @@ function buildLegend() {
 
 function buildDays() {
   const el = $('days'); el.innerHTML = '';
+  $('track').style.width = `${F.maxH * PXH}px`;
   const startLocalH = new Date(F.runMs).getUTCHours() + 11;
-  for (let h = 0; h <= F.maxH; h++) {
-    if ((h + startLocalH) % 24 !== 0) continue;
-    const d = localDate(F.runMs, h);
+  const cuts = [0];                                            // minuits locaux
+  for (let h = 1; h < F.maxH; h++) if ((h + startLocalH) % 24 === 0) cuts.push(h);
+  cuts.push(F.maxH);
+  for (let k = 0; k < cuts.length - 1; k++) {
+    const a = cuts[k], b = cuts[k + 1], d = localDate(F.runMs, a + 0.01);
+    if (k > 0) { const u = document.createElement('u'); u.style.left = `${a * PXH}px`; el.appendChild(u); }
     const s = document.createElement('span');
-    s.style.left = `${(h / F.maxH) * 100}%`;
-    s.textContent = `${JOURS[d.getUTCDay()]} ${d.getUTCDate()}`;
+    s.style.left = `${((a + b) / 2) * PXH}px`;
+    s.textContent = (b - a) * PXH < 80 ? `${JOURS[d.getUTCDay()]} ${d.getUTCDate()}` : `${JOURS_LONGS[d.getUTCDay()]} ${d.getUTCDate()}`;
+    if ((b - a) * PXH < 44) s.textContent = `${d.getUTCDate()}`;
     el.appendChild(s);
   }
+  sizeSpacers();
+}
+
+function sizeSpacers() {
+  const w = $('tl').clientWidth / 2;
+  $('sp-l').style.width = $('sp-r').style.width = `${w}px`;
+  $('tl').scrollLeft = state.t * PXH;
+}
+
+/** Bande de temps façon Windy : on fait défiler la bande sous le repère central. */
+function initTimeline() {
+  const tl = $('tl');
+  tl.addEventListener('scroll', () => {
+    const x = tl.scrollLeft;
+    if (Math.abs(x - state.t * PXH) < 1) return;               // défilement provoqué par la lecture
+    setTime(x / PXH);
+  }, { passive: true });
+  tl.addEventListener('scrollend', () => {                     // aimante sur l'heure pleine
+    const t = tl.scrollLeft / PXH, r = Math.round(t);
+    if (!state.playing && Math.abs(t - r) > 0.03) { state.t = r; updateLabels(); setTime(r); }
+  });
+  tl.addEventListener('pointerdown', () => { if (state.playing) togglePlay(false); });
+  tl.addEventListener('wheel', (e) => {                        // molette verticale -> horizontale
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tl.scrollLeft += e.deltaY; e.preventDefault(); }
+  }, { passive: false });
+  let drag = null;                                             // glisser à la souris (bureau)
+  tl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    drag = { x: e.clientX, s: tl.scrollLeft }; tl.setPointerCapture(e.pointerId); tl.style.cursor = 'grabbing';
+  });
+  tl.addEventListener('pointermove', (e) => { if (drag) tl.scrollLeft = drag.s - (e.clientX - drag.x); });
+  const end = () => { drag = null; tl.style.cursor = ''; };
+  tl.addEventListener('pointerup', end); tl.addEventListener('pointercancel', end);
+  new ResizeObserver(sizeSpacers).observe(tl);
 }
 
 // ------------------------------------------------------------------ lecture ----
@@ -168,7 +217,10 @@ async function openPoint(lon, lat, place = null) {
     if (loc.ville && loc.ville !== loc.lieu) ctxt = `à ${Math.max(1, Math.round(loc.vd))} km de ${loc.ville.n} · `;
   } else if (loc.ville && loc.vd < 60) title = `À ${Math.round(loc.vd)} km de ${loc.ville.n}`;
   $('sheet-title').textContent = title;
-  $('sheet-sub').textContent = `${ctxt}${fmtCoord(lon, lat)} · GFS · heure de Nouméa`;
+  state.place = { name: title, lat, lon };
+  state.pt = { lon, lat, place };
+  if (Widget) Widget.setPlace(state.place).catch(() => {});
+  $('sheet-sub').textContent = `${ctxt}${fmtCoord(lon, lat)} · ${F.m.label.split(' ')[0]} · heure de Nouméa`;
   $('sheet').hidden = false;
   state.series = null;
   if (!F.inDomain(lon, lat)) { $('sheet-sub').textContent = 'Hors de la zone de prévision'; $('tablewrap').innerHTML = ''; $('daystrip').innerHTML = ''; return; }
@@ -185,21 +237,31 @@ function closeSheet() { $('sheet').hidden = true; overlay.marker = null; state.s
 // ----------------------------------------------------------------- réglages ----
 const UNIT_TITLES = { wind: 'Vent', temp: 'Température', pres: 'Pression' };
 const MODELS = [
-  ['gfs', 'GFS 0,25° (NOAA)', 'actif'],
-  ['ecmwf', 'ECMWF IFS 0,25°', 'bientôt'],
-  ['icon', 'ICON 13 km (DWD)', 'bientôt'],
+  ['gfs', 'GFS 0,25° (NOAA)', 'jusqu\'à 10 jours'],
+  ['ecmwf', 'ECMWF IFS 0,25°', 'jusqu\'à 10 jours'],
+  ['icon', 'ICON 13 km (DWD)', 'jusqu\'à 7 jours'],
   ['arome', 'AROME Nouvelle-Calédonie', 'à étudier'],
 ];
 
 function renderSettings() {
-  $('models').innerHTML = MODELS.map(([id, name, st]) =>
-    `<label class="model ${st === 'actif' ? 'on' : 'off'}"><input type="radio" name="model" ${st === 'actif' ? 'checked' : 'disabled'} /><span>${name}</span><small>${st}</small></label>`).join('');
+  $('models').innerHTML = MODELS.map(([id, name, st]) => {
+    const off = id === 'arome';
+    return `<label class="model ${off ? 'off' : id === modelId ? 'on' : ''}"><input type="radio" name="model" value="${id}" ${id === modelId ? 'checked' : ''} ${off ? 'disabled' : ''} /><span>${name}</span><small>${st}</small></label>`;
+  }).join('');
   $('unitrows').innerHTML = Object.keys(OPTIONS).map((k) =>
     `<div class="urow"><span>${UNIT_TITLES[k]}</span><div class="seg">${OPTIONS[k].map(([v, t]) =>
       `<button data-k="${k}" data-v="${v}" class="${units[k] === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`).join('');
 }
 
+function pushUnits() { if (Widget) Widget.setUnits({ wind: units.wind, temp: units.temp }).catch(() => {}); }
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(() => t.remove(), 6000);
+}
+
 function onUnitsChanged() {
+  pushUnits();
   buildLegend();
   if (state.series) { table.render(F, state.series); table.highlight(state.t, false); paintMeteogram(); }
 }
@@ -234,7 +296,10 @@ function goTo(p) {
 // ------------------------------------------------------------------- init ----
 async function init() {
   try {
-    [F, geo] = await Promise.all([loadForecast(DATA_BASES), loadGeo(BASE)]);
+    const saved = localStorage.getItem('meteo.model') || 'gfs';
+    const first = loadForecast(basesFor(saved)).then((f) => { modelId = saved; return f; },
+      () => loadForecast(basesFor('gfs')));            // modèle enregistré indisponible : retour à GFS
+    [F, geo] = await Promise.all([first, loadGeo(BASE)]);
   } catch (e) {
     $('loading-msg').textContent = `Impossible de charger la prévision (${e.message}).`;
     document.querySelector('.spin').style.display = 'none';
@@ -287,8 +352,7 @@ async function init() {
   $('runinfo').textContent = `${F.m.label} · run du ${fmtLocal(0)} (Nouméa)`;
   $('chips').innerHTML = LAYERS.map((l) => `<button data-id="${l.id}">${l.label}</button>`).join('');
   $('chips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setLayer(b.dataset.id); });
-  $('slider').max = F.maxH;
-  $('slider').addEventListener('input', (e) => setTime(parseFloat(e.target.value)));
+  initTimeline();
   $('play').addEventListener('click', () => togglePlay());
   $('btn-nc').addEventListener('click', () => map.flyTo({ center: NC.center, zoom: NC.zoom }));
   $('btn-pac').addEventListener('click', () => {
@@ -303,11 +367,24 @@ async function init() {
     state.iso = !state.iso; overlay.showIso = state.iso; e.currentTarget.classList.toggle('on', state.iso); redraw();
   });
   $('sheet-close').addEventListener('click', closeSheet);
+  pushUnits();
+  if (NATIVE) {
+    $('btn-widget').hidden = false;
+    $('btn-widget').addEventListener('click', async () => {
+      const p = state.place; if (!p) return;
+      try {
+        const r = await Widget.pin(p);
+        if (!r.supported) toast(`Appui long sur l'écran d'accueil → Widgets → Météo Pacifique : il reprendra « ${p.name} ».`);
+      } catch (e) { toast(`Widget impossible : ${e.message}`); }
+    });
+  }
   renderSettings();
   $('btn-settings').addEventListener('click', () => { renderSettings(); $('settings').hidden = false; });
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
   $('settings').addEventListener('click', (e) => {
     if (e.target === $('settings')) { $('settings').hidden = true; return; }
+    const r = e.target.closest('input[name=model]');
+    if (r) { switchModel(r.value); return; }
     const b = e.target.closest('.seg button');
     if (b) { setUnit(b.dataset.k, b.dataset.v); renderSettings(); onUnitsChanged(); }
   });
@@ -340,9 +417,55 @@ async function init() {
   setTimeout(() => $('loading').remove(), 400);
   requestAnimationFrame(frame);
 
-  // reste de la prévision en arrière-plan
-  F.prefetchAll((p) => { $('loadbar').firstElementChild.style.width = `${Math.round(p * 100)}%`; })
-    .then(() => { $('loadbar').style.opacity = 0.3; });
+  updateAvailability();
+  startPrefetch();
+
+  // toucher sur le widget : ouvre directement le détail du lieu affiché
+  if (Widget) {
+    const openFromWidget = (p) => {
+      if (!p || typeof p.lat !== 'number') return;
+      map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 9), offset: [0, -120] });
+      openPoint(p.lon, p.lat, { n: p.name, x: p.lon, y: p.lat, r: 1 });
+    };
+    Widget.addListener('widgetOpen', openFromWidget);
+    Widget.getLaunchPoint().then(openFromWidget).catch(() => {});
+  }
+}
+
+/** Reste de la prévision en arrière-plan (s'arrête si l'on change de modèle). */
+function startPrefetch() {
+  const f = F, bar = $('loadbar');
+  bar.style.opacity = 1; bar.firstElementChild.style.width = '0';
+  f.prefetchAll((p) => { if (f === F) bar.firstElementChild.style.width = `${Math.round(p * 100)}%`; }, () => f !== F)
+    .then(() => { if (f === F) bar.style.opacity = 0.3; });
+}
+
+/** Masque les couches dont le modèle courant ne fournit pas les données. */
+function updateAvailability() {
+  const miss = new Set(F.m.unavailable || []);
+  document.querySelectorAll('#chips button').forEach((b) => {
+    const l = LAYERS.find((x) => x.id === b.dataset.id);
+    const need = l?.wind || [];
+    b.hidden = need.some((v) => miss.has(v));
+  });
+  if (state.layer.wind?.some((v) => miss.has(v))) setLayer('wind');
+}
+
+async function switchModel(id) {
+  if (id === modelId) return;
+  let nf;
+  try { nf = await loadForecast(basesFor(id)); }
+  catch { toast('Ce modèle n\'est pas encore disponible.'); renderSettings(); return; }
+  modelId = id; localStorage.setItem('meteo.model', id);
+  if (state.playing) togglePlay(false);
+  F = nf;
+  overlay.setForecast(F);
+  $('runinfo').textContent = `${F.m.label} · run du ${fmtLocal(0)} (Nouméa)`;
+  state.t = Math.min(state.t, F.maxH);
+  buildDays(); updateAvailability(); renderSettings(); buildLegend();
+  await setTime(state.t);
+  if (!$('sheet').hidden && state.pt) openPoint(state.pt.lon, state.pt.lat, state.pt.place);
+  startPrefetch();
 }
 
 init();

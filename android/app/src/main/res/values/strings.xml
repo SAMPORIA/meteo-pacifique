@@ -4,4 +4,5 @@
     <string name="title_activity_main">Météo Pacifique</string>
     <string name="package_name">nc.perso.meteopacifique</string>
     <string name="custom_url_scheme">nc.perso.meteopacifique</string>
+    <string name="widget_desc">Température, vent et prévision sur 4 jours pour un lieu</string>
 </resources>

@@ -33,10 +33,13 @@ export class Forecast {
 
   _getRaw(h) {
     if (!this._raw.has(h)) {
-      const p = fetch(this.url(h)).then((r) => {
-        if (!r.ok) throw new Error(`f${pad3(h)} : HTTP ${r.status}`);
-        return r.arrayBuffer();
-      }).then((b) => { this.loaded++; return b; });
+      // Dans l'APK, Android retire l'extension .gz des fichiers embarqués : on retente sans elle.
+      const u = this.url(h);
+      const p = fetch(u).then((r) => (r.ok || !u.includes('.gz') ? r : fetch(u.replace('.gz', ''))))
+        .then((r) => {
+          if (!r.ok) throw new Error(`f${pad3(h)} : HTTP ${r.status}`);
+          return r.arrayBuffer();
+        }).then((b) => { this.loaded++; return b; });
       p.catch(() => this._raw.delete(h));
       this._raw.set(h, p);
     }
@@ -136,10 +139,10 @@ export class Forecast {
   }
 
   /** Précharge toutes les échéances (octets compressés) avec 3 téléchargements simultanés. */
-  async prefetchAll(onProgress) {
+  async prefetchAll(onProgress, cancelled = () => false) {
     const queue = [...this.hours];
     const worker = async () => {
-      while (queue.length) {
+      while (queue.length && !cancelled()) {
         const h = queue.shift();
         try { await this._getRaw(h); } catch { /* réessayé à la demande */ }
         onProgress?.(this.loaded / this.hours.length);

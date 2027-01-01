@@ -1,6 +1,6 @@
 name: Mise à jour météo
 
-# Les runs GFS de 00, 06, 12 et 18 UTC sont complets environ 4 h 30 plus tard.
+# GFS (00/06/12/18 UTC) est complet ~4 h 30 plus tard ; ECMWF (00/12 UTC) ~8 h plus tard.
 on:
   schedule:
     - cron: '45 4,10,16,22 * * *'
@@ -18,6 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -29,8 +30,17 @@ jobs:
 
       - run: pip install -r pipeline/requirements.txt
 
-      - name: Télécharger et convertir le dernier run GFS
+      - name: GFS (NOAA)
         run: python pipeline/gfs.py --out public/data
+
+      # Les autres modèles ne doivent jamais empêcher la publication de GFS.
+      - name: ECMWF IFS (données ouvertes)
+        continue-on-error: true
+        run: python pipeline/ecmwf.py --out public/data
+
+      - name: ICON global (DWD)
+        continue-on-error: true
+        run: python pipeline/icon.py --out public/data
 
       - uses: actions/setup-node@v4
         with:
