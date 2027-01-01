@@ -23,7 +23,7 @@ export class DetailTable {
     this.current = null;
   }
 
-  render(F, s, mb = null) {
+  render(F, s) {
     this.F = F;
     const n = s.hours.length;
     const local = s.hours.map((h) => localDate(F.runMs, h));
@@ -33,12 +33,15 @@ export class DetailTable {
     const days = [];
     s.hours.forEach((h, i) => {
       let d = days[days.length - 1];
-      if (!d || d.key !== dayKey[i]) { d = { key: dayKey[i], first: h, date: local[i], tmin: 99, tmax: -99, rain: 0, gust: 0 }; days.push(d); }
+      if (!d || d.key !== dayKey[i]) { d = { key: dayKey[i], first: h, date: local[i], tmin: Infinity, tmax: -Infinity, rain: 0, gust: -Infinity }; days.push(d); }
       if (Number.isFinite(s.temp[i])) { d.tmin = Math.min(d.tmin, s.temp[i]); d.tmax = Math.max(d.tmax, s.temp[i]); }
       if (Number.isFinite(s.mm[i])) d.rain += s.mm[i];
       if (Number.isFinite(s.gust[i])) d.gust = Math.max(d.gust, s.gust[i]);
     });
     this.dayStrip.innerHTML = days.map((d) => {
+      // jour sans aucune valeur (ex. meteoblue avant son début) : « – » plutôt que ±Infinity
+      if (d.tmin === Infinity) d.tmin = d.tmax = NaN;
+      if (d.gust === -Infinity) d.gust = NaN;
       const r = d.rain;
       const rainTxt = r >= 0.5 ? `<i class="d-rain">${r < 10 ? r.toFixed(1) : Math.round(r)} mm</i>` : '<i class="d-rain none">&nbsp;</i>';
       return `<button data-h="${d.first}" style="--c:${tint(byId.wind, d.gust, 0.9)}">
@@ -49,7 +52,7 @@ export class DetailTable {
     }).join('');
 
     // ---- tableau ----
-    const rows = { day: '', hour: '', temp: '', rain: '', wind: '', gust: '', dir: '', pres: '', mtemp: '', mrain: '', mwind: '', mgust: '', mdir: '' };
+    const rows = { day: '', hour: '', temp: '', rain: '', wind: '', gust: '', dir: '', pres: '' };
     let i = 0;
     while (i < n) {
       let j = i; while (j + 1 < n && dayKey[j + 1] === dayKey[i]) j++;
@@ -69,14 +72,6 @@ export class DetailTable {
       rows.gust += td(fmt('wind', s.gust[k]), `background:${tint(byId.wind, s.gust[k], 0.85)}`, 'g');
       rows.dir += td(Number.isFinite(s.dir[k]) ? `<span class="arrow" style="transform:rotate(${Math.round(s.dir[k] + 180)}deg)">↑</span>` : '');
       rows.pres += td(fmt('pres', s.pres[k]), '', 'pr');
-      if (mb) {
-        rows.mtemp += td(`<b>${fmt('temp', mb.temp[k])}°</b>`, `background:${tint(byId.temp, mb.temp[k], 0.35)}`, 'mb');
-        const m = mb.mm[k];
-        rows.mrain += td(Number.isFinite(m) && m >= 0.1 ? (m < 10 ? m.toFixed(1) : String(Math.round(m))) : '', '', 'mb');
-        rows.mwind += td(`<b>${fmt('wind', mb.wind[k])}</b>`, '', 'mb');
-        rows.mgust += td(fmt('wind', mb.gust[k]), `background:${tint(byId.wind, mb.gust[k], 0.85)}`, 'g mb');
-        rows.mdir += td(Number.isFinite(mb.dir[k]) ? `<span class="arrow" style="transform:rotate(${Math.round(mb.dir[k] + 180)}deg)">↑</span>` : '', '', 'mb');
-      }
     });
     const lab = (t, u) => `<th class="rl"><span>${t}</span><small>${u}</small></th>`;
     this.wrap.innerHTML = `<table>
@@ -88,12 +83,6 @@ export class DetailTable {
       <tr>${lab('Rafales', label('wind'))}${rows.gust}</tr>
       <tr class="r-dir">${lab('Direction', '')}${rows.dir}</tr>
       <tr>${lab('Pression', label('pres'))}${rows.pres}</tr>
-      ${mb ? `<tr class="r-mb"><th class="rl mbh"><span>meteoblue</span><small>IA</small></th><td class="mbname" colspan="${n}">${mb.name}</td></tr>
-      <tr>${lab('Temp.', label('temp'))}${rows.mtemp}</tr>
-      <tr>${lab('Pluie', 'mm')}${rows.mrain}</tr>
-      <tr>${lab('Vent', label('wind'))}${rows.mwind}</tr>
-      <tr>${lab('Rafales', label('wind'))}${rows.mgust}</tr>
-      <tr class="r-dir">${lab('Direction', '')}${rows.mdir}</tr>` : ''}
     </table>`;
 
     this.cols.clear();

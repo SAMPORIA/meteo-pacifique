@@ -27,10 +27,10 @@ export function nearest(doc, lon, lat, maxKm = 8) {
   return bd <= maxKm ? best : null;
 }
 
-/** Aligne les valeurs horaires meteoblue sur les colonnes du modèle affiché (F.runMs + h). */
+/** Série au même format que F.series() : valeurs meteoblue sur les colonnes du modèle affiché (F.runMs + h). */
 export function align(F, hours, p) {
   const n = hours.length;
-  const out = { name: p.name, temp: [], wind: [], gust: [], dir: [], mm: [], pres: [] };
+  const out = { name: p.name, hours, temp: [], wind: [], gust: [], dir: [], mm: [], rain: [], pres: [] };
   const idx = (ms) => Math.round((ms - p.t0) / 3.6e6);
   const get = (a, i) => (i >= 0 && i < a.length && a[i] != null ? a[i] : NaN);
   for (let k = 0; k < n; k++) {
@@ -41,7 +41,9 @@ export function align(F, hours, p) {
     const dt = k === 0 ? 0 : hours[k] - hours[k - 1];
     let s = 0, any = false;
     for (let q = 0; q < dt; q++) { const v = get(p.rain, i - q); if (Number.isFinite(v)) { s += v; any = true; } }
-    out.mm.push(any ? s : NaN);
+    const mm = any ? s : NaN;
+    out.mm.push(mm);
+    out.rain.push(dt > 0 ? mm / dt : NaN);   // mm/h moyens, comme le modèle
   }
   return out;
 }

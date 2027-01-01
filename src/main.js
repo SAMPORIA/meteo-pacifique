@@ -31,7 +31,7 @@ let modelId = 'gfs';
 let F, geo, map, view, overlay, parts, table, tracks, moving = false, token = 0;
 const pref = (k, d) => { try { const v = localStorage.getItem(`meteo.${k}`); return v === null ? d : v === '1'; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(`meteo.${k}`, v ? '1' : '0'); } catch { /* stockage indisponible */ } };
-let showMb = pref('mb.on', true);   // lignes meteoblue dans le tableau chiffré
+let useMb = pref('src.mb', false);   // source du tableau chiffré : meteoblue IA (true) ou modèle affiché (false)
 
 function fmtLocal(t, withDay = true) {
   const d = localDate(F.runMs, t);
@@ -203,7 +203,7 @@ function fmtCoord(lon, lat) {
 function paintMeteogram() {
   if ($('sheet').hidden || !state.series) return;
   if (state.tab === 'num') table.highlight(state.t, !state.playing);
-  else state.mg = drawMeteogram($('mg'), F, state.series, state.t);
+  else state.mg = drawMeteogram($('mg'), F, activeSeries(), state.t);
 }
 
 function setTab(tab) {
@@ -228,7 +228,9 @@ async function openPoint(lon, lat, place = null) {
   state.place = { name: title, lat, lon };
   state.pt = { lon, lat, place };
   if (Widget) Widget.setPlace(state.place).catch(() => {});
-  $('sheet-sub').textContent = `${ctxt}${fmtCoord(lon, lat)} · ${F.m.label.split(' ')[0]} · heure de Nouméa`;
+  state.subBase = `${ctxt}${fmtCoord(lon, lat)}`;
+  state.mb = null;
+  $('sheet-sub').textContent = `${state.subBase} · ${F.m.label.split(' ')[0]} · heure de Nouméa`;
   $('sheet').hidden = false;
   state.series = null;
   if (!F.inDomain(lon, lat)) { $('sheet-sub').textContent = 'Hors de la zone de prévision'; $('tablewrap').innerHTML = ''; $('daystrip').innerHTML = ''; return; }
@@ -237,7 +239,7 @@ async function openPoint(lon, lat, place = null) {
     state.mbDoc = await loadMeteoblue([...(REMOTE ? [`${REMOTE}meteoblue/places.json`] : []), `${BASE}data/meteoblue/places.json`]);
     const mp = nearest(state.mbDoc, lon, lat);
     state.mb = mp ? align(F, state.series.hours, mp) : null;
-    table.render(F, state.series, tableMb());
+    showSource();
     table.highlight(state.t);
     paintMeteogram();
   } catch (e) { $('sheet-sub').textContent = `Erreur : ${e.message}`; }
@@ -262,8 +264,9 @@ function renderSettings() {
   $('trackrows').innerHTML = `<label class="model ${tracks?.on ? 'on' : ''}"><input type="checkbox" name="tk-on" ${tracks?.on ? 'checked' : ''} /><span>Trajectoires de cyclones</span><small>ECMWF</small></label>`
     + `<label class="model ${tracks?.showEns ? 'on' : ''} ${tracks?.on ? '' : 'off'}"><input type="checkbox" name="tk-ens" ${tracks?.showEns ? 'checked' : ''} ${tracks?.on ? '' : 'disabled'} /><span>Ensemble (50 membres)</span><small>incertitude</small></label>`
     + `<p class="note" id="tk-note">${tracks ? tracks.summary() : ''}</p>`;
-  $('mbrows').innerHTML = `<label class="model ${showMb ? 'on' : ''}"><input type="checkbox" name="mb-on" ${showMb ? 'checked' : ''} /><span>Afficher meteoblue IA</span><small>Dumbéa</small></label>`
-    + '<p class="note">Lignes meteoblue (Learning MultiModel) sous les chiffres d\'un lieu proche de Dumbéa. Mises à jour une fois par jour.</p>';
+  $('mbrows').innerHTML = `<label class="model ${useMb ? '' : 'on'}"><input type="radio" name="tsrc" value="model" ${useMb ? '' : 'checked'} /><span>Modèle affiché</span><small>${F.m.label.split(' ')[0]}</small></label>`
+    + `<label class="model ${useMb ? 'on' : ''}"><input type="radio" name="tsrc" value="mb" ${useMb ? 'checked' : ''} /><span>meteoblue IA</span><small>Dumbéa</small></label>`
+    + '<p class="note">Source des chiffres et des courbes d\'un lieu. meteoblue (Learning MultiModel) n\'existe que pour Dumbéa et La Haute Couvelée, actualisé une fois par jour ; ailleurs, le modèle est utilisé.</p>';
   $('unitrows').innerHTML = Object.keys(OPTIONS).map((k) =>
     `<div class="urow"><span>${UNIT_TITLES[k]}</span><div class="seg">${OPTIONS[k].map(([v, t]) =>
       `<button data-k="${k}" data-v="${v}" class="${units[k] === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`).join('');
@@ -279,11 +282,19 @@ function toast(msg) {
 function onUnitsChanged() {
   pushUnits();
   buildLegend();
-  if (state.series) { table.render(F, state.series, tableMb()); table.highlight(state.t, false); paintMeteogram(); }
+  if (state.series) { table.render(F, activeSeries()); table.highlight(state.t, false); paintMeteogram(); }
 }
 
-/** Lignes meteoblue du tableau : seulement si l'option est cochée et qu'un lieu meteoblue est proche. */
-function tableMb() { return showMb ? state.mb : null; }
+/** Série affichée dans le tableau et les courbes : meteoblue IA si choisie et disponible ici, sinon le modèle. */
+function activeSeries() { return useMb && state.mb ? state.mb : state.series; }
+
+/** Affiche la série choisie et indique la source dans le sous-titre de la fiche. */
+function showSource() {
+  const mbOn = useMb && state.mb;
+  const src = mbOn ? 'meteoblue IA' : F.m.label.split(' ')[0] + (useMb ? ' (meteoblue indisponible ici)' : '');
+  $('sheet-sub').textContent = `${state.subBase} · ${src} · heure de Nouméa`;
+  table.render(F, activeSeries());
+}
 
 // ---------------------------------------------------------------- recherche ----
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -407,10 +418,10 @@ async function init() {
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
   $('settings').addEventListener('click', (e) => {
     if (e.target === $('settings')) { $('settings').hidden = true; return; }
-    const mbk = e.target.closest('input[name=mb-on]');
-    if (mbk) {
-      showMb = mbk.checked; setPref('mb.on', showMb); renderSettings();
-      if (state.series) { table.render(F, state.series, tableMb()); table.highlight(state.t, false); }
+    const src = e.target.closest('input[name=tsrc]');
+    if (src) {
+      useMb = src.value === 'mb'; setPref('src.mb', useMb); renderSettings();
+      if (state.series) { showSource(); table.highlight(state.t, false); paintMeteogram(); }
       return;
     }
     const ck = e.target.closest('input[name=tk-on], input[name=tk-ens]');
