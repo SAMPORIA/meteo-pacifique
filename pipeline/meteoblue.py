@@ -2,7 +2,7 @@
 """meteoblue (Learning MultiModel, « IA ») : prévisions par point pour quelques lieux de Nouvelle-Calédonie.
 
 API meteoblue (clé gratuite non commerciale, https://www.meteoblue.com/fr/api) :
-  https://my.meteoblue.com/packages/basic-1h_wind-1h?lat=..&lon=..&tz=Pacific/Noumea&apikey=<clé>
+  https://my.meteoblue.com/packages/basic-1h_wind-3h?lat=..&lon=..&tz=Pacific/Noumea&apikey=<clé>
 La clé est lue dans la variable d'environnement METEOBLUE_KEY (secret GitHub), jamais écrite dans le site.
 
 Sortie : <out>/meteoblue/places.json
@@ -23,24 +23,16 @@ from pathlib import Path
 
 import requests
 
-API = "https://my.meteoblue.com/packages/basic-1h_wind-1h"
+# forfaits inclus dans l'essai gratuit : basic-1h (horaire) + wind-3h (rafales toutes les 3 h)
+API = "https://my.meteoblue.com/packages/basic-1h_wind-3h"
 PUBLISHED = "https://samporia.github.io/meteo-pacifique/data/meteoblue/places.json"
 MS_TO_KT = 1.0 / 0.514444
 NOUMEA = timezone(timedelta(hours=11))
 
-# nom, lat, lon (mêmes lieux que dans l'appli)
+# nom, lat, lon. ATTENTION : un appel coûte ~19 000 crédits et l'essai gratuit en donne 10 millions pour un an
+# (≈ 1 appel par jour). Un lieu de plus = +19 000 crédits par jour : ne pas en ajouter sans revoir le budget.
 PLACES = [
-    ("Dumbéa", -22.1677, 166.458),
-    ("Nouméa", -22.2745, 166.4424),
-    ("La Haute Couvelée", -22.1233, 166.4659),
-    ("Païta", -22.1311, 166.3679),
-    ("Mont-Dore", -22.2265, 166.5255),
-    ("Bourail", -21.5677, 165.4971),
-    ("Koné", -21.0608, 164.8619),
-    ("Poindimié", -20.9369, 165.3343),
-    ("Wé (Lifou)", -20.9100, 167.2600),
-    ("Vao (Île des Pins)", -22.6652, 167.4958),
-    ("Tadine (Maré)", -21.5483, 167.8823),
+    ("Dumbéa", -22.1677, 166.458),  # couvre aussi La Haute Couvelée (1 km)
 ]
 
 
@@ -79,7 +71,18 @@ def parse(resp: dict) -> dict:
         return list(a) if a is not None and len(a) == n else [None] * n
 
     wind = col("windspeed")
-    gust = col("gust")
+    # rafales : seulement en pas de 3 h (data_3h) -> interpolation linéaire sur les heures
+    d3 = resp.get("data_3h") or {}
+    gust = [None] * n
+    if d3.get("time") and d3.get("gust") and len(d3["gust"]) == len(d3["time"]):
+        t3 = [parse_time(t) for t in d3["time"]]
+        g3 = d3["gust"]
+        for i, t in enumerate(times):
+            for j in range(len(t3) - 1):
+                if t3[j] <= t <= t3[j + 1] and g3[j] is not None and g3[j + 1] is not None:
+                    f = (t - t3[j]) / (t3[j + 1] - t3[j])
+                    gust[i] = g3[j] * (1 - f) + g3[j + 1] * f
+                    break
     kt = lambda a: [None if x is None else x * MS_TO_KT for x in a]  # noqa: E731
     pres = col("sealevelpressure")
     out = {
@@ -127,7 +130,7 @@ def previous() -> dict | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default="public/data")
-    ap.add_argument("--min-age", type=float, default=11.0, help="heures avant de redemander l'API")
+    ap.add_argument("--min-age", type=float, default=23.0, help="heures avant de redemander l'API (23 h = 1 appel par jour)")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
