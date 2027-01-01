@@ -31,6 +31,7 @@ let modelId = 'gfs';
 let F, geo, map, view, overlay, parts, table, tracks, moving = false, token = 0;
 const pref = (k, d) => { try { const v = localStorage.getItem(`meteo.${k}`); return v === null ? d : v === '1'; } catch { return d; } };
 const setPref = (k, v) => { try { localStorage.setItem(`meteo.${k}`, v ? '1' : '0'); } catch { /* stockage indisponible */ } };
+let showMb = pref('mb.on', true);   // lignes meteoblue dans le tableau chiffré
 
 function fmtLocal(t, withDay = true) {
   const d = localDate(F.runMs, t);
@@ -236,7 +237,7 @@ async function openPoint(lon, lat, place = null) {
     state.mbDoc = await loadMeteoblue([...(REMOTE ? [`${REMOTE}meteoblue/places.json`] : []), `${BASE}data/meteoblue/places.json`]);
     const mp = nearest(state.mbDoc, lon, lat);
     state.mb = mp ? align(F, state.series.hours, mp) : null;
-    table.render(F, state.series, state.mb);
+    table.render(F, state.series, tableMb());
     table.highlight(state.t);
     paintMeteogram();
   } catch (e) { $('sheet-sub').textContent = `Erreur : ${e.message}`; }
@@ -261,6 +262,8 @@ function renderSettings() {
   $('trackrows').innerHTML = `<label class="model ${tracks?.on ? 'on' : ''}"><input type="checkbox" name="tk-on" ${tracks?.on ? 'checked' : ''} /><span>Trajectoires de cyclones</span><small>ECMWF</small></label>`
     + `<label class="model ${tracks?.showEns ? 'on' : ''} ${tracks?.on ? '' : 'off'}"><input type="checkbox" name="tk-ens" ${tracks?.showEns ? 'checked' : ''} ${tracks?.on ? '' : 'disabled'} /><span>Ensemble (50 membres)</span><small>incertitude</small></label>`
     + `<p class="note" id="tk-note">${tracks ? tracks.summary() : ''}</p>`;
+  $('mbrows').innerHTML = `<label class="model ${showMb ? 'on' : ''}"><input type="checkbox" name="mb-on" ${showMb ? 'checked' : ''} /><span>Afficher meteoblue IA</span><small>Dumbéa</small></label>`
+    + '<p class="note">Lignes meteoblue (Learning MultiModel) sous les chiffres d\'un lieu proche de Dumbéa. Mises à jour une fois par jour.</p>';
   $('unitrows').innerHTML = Object.keys(OPTIONS).map((k) =>
     `<div class="urow"><span>${UNIT_TITLES[k]}</span><div class="seg">${OPTIONS[k].map(([v, t]) =>
       `<button data-k="${k}" data-v="${v}" class="${units[k] === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`).join('');
@@ -276,8 +279,11 @@ function toast(msg) {
 function onUnitsChanged() {
   pushUnits();
   buildLegend();
-  if (state.series) { table.render(F, state.series, state.mb); table.highlight(state.t, false); paintMeteogram(); }
+  if (state.series) { table.render(F, state.series, tableMb()); table.highlight(state.t, false); paintMeteogram(); }
 }
+
+/** Lignes meteoblue du tableau : seulement si l'option est cochée et qu'un lieu meteoblue est proche. */
+function tableMb() { return showMb ? state.mb : null; }
 
 // ---------------------------------------------------------------- recherche ----
 const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -401,6 +407,12 @@ async function init() {
   $('settings-close').addEventListener('click', () => { $('settings').hidden = true; });
   $('settings').addEventListener('click', (e) => {
     if (e.target === $('settings')) { $('settings').hidden = true; return; }
+    const mbk = e.target.closest('input[name=mb-on]');
+    if (mbk) {
+      showMb = mbk.checked; setPref('mb.on', showMb); renderSettings();
+      if (state.series) { table.render(F, state.series, tableMb()); table.highlight(state.t, false); }
+      return;
+    }
     const ck = e.target.closest('input[name=tk-on], input[name=tk-ens]');
     if (ck) {
       if (ck.name === 'tk-on') { tracks.on = ck.checked; setPref('tk.on', ck.checked); } else { tracks.showEns = ck.checked; setPref('tk.ens', ck.checked); }
