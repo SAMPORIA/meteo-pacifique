@@ -169,7 +169,7 @@ public class MeteoWidgetProvider extends AppWidgetProvider {
                     String dn = LocalDate.parse(days.getString(i)).getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.FRENCH);
                     v.setTextViewText(lbl[i], dn.toUpperCase(Locale.FRENCH));
                     v.setTextViewText(ico[i], icon(wc.optInt(i, 3), false));
-                    v.setTextViewText(tt[i], temp(mn.getDouble(i), ut) + "°/" + temp(mx.getDouble(i), ut) + "°");
+                    v.setTextViewText(tt[i], temp(mn.getDouble(i), ut) + "/" + temp(mx.getDouble(i), ut) + "°");
                 }
                 try {
                     String sr = d.getJSONArray("sunrise").getString(0), ss = d.getJSONArray("sunset").getString(0);
