@@ -230,7 +230,7 @@ async function openPoint(lon, lat, place = null) {
   if (Widget) Widget.setPlace(state.place).catch(() => {});
   state.subBase = `${ctxt}${fmtCoord(lon, lat)}`;
   state.mb = null;
-  $('sheet-sub').textContent = `${state.subBase} · ${F.m.label.split(' ')[0]} · heure de Nouméa`;
+  $('sheet-sub').textContent = `${state.subBase} · ${F.m.label.split(' ')[0]}`;
   $('sheet').hidden = false;
   state.series = null;
   if (!F.inDomain(lon, lat)) { $('sheet-sub').textContent = 'Hors de la zone de prévision'; $('tablewrap').innerHTML = ''; $('daystrip').innerHTML = ''; return; }
@@ -243,6 +243,41 @@ async function openPoint(lon, lat, place = null) {
     table.highlight(state.t);
     paintMeteogram();
   } catch (e) { $('sheet-sub').textContent = `Erreur : ${e.message}`; }
+}
+
+/** Glisser la fiche vers le bas pour la fermer (en-tête, onglets, bandeau des jours ; le tableau seulement s'il est tout en haut). */
+function initSheetSwipe() {
+  const sh = $('sheet'), wrap = $('tablewrap');
+  let y0 = 0, x0 = 0, dy = 0, mode = 0, t0 = 0;           // mode : 0 en attente, 1 glisse, -1 ignoré
+  const set = (v) => { sh.style.translate = v ? `0 ${v}px` : ''; };
+  sh.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || e.target.closest('#mg')) { mode = -1; return; }
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0; t0 = Date.now(); mode = 0;
+  }, { passive: true });
+  sh.addEventListener('touchmove', (e) => {
+    if (mode === -1) return;
+    const dyy = e.touches[0].clientY - y0, dxx = e.touches[0].clientX - x0;
+    if (mode === 0) {
+      if (Math.abs(dyy) < 8 && Math.abs(dxx) < 8) return;
+      const inTable = wrap.contains(e.target);
+      mode = dyy > 0 && Math.abs(dyy) > Math.abs(dxx) * 1.4 && (!inTable || wrap.scrollTop <= 0) ? 1 : -1;
+      if (mode === -1) return;
+      sh.style.transition = 'none';
+    }
+    dy = Math.max(0, dyy); set(dy);
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  const end = () => {
+    if (mode !== 1) { mode = 0; return; }
+    mode = 0;
+    const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
+    sh.style.transition = 'translate .18s ease-out';
+    if (dy > 90 || (fast && dy > 30)) {
+      set(sh.offsetHeight);
+      setTimeout(() => { closeSheet(); sh.style.transition = ''; set(0); }, 180);
+    } else { set(0); setTimeout(() => { sh.style.transition = ''; }, 200); }
+  };
+  sh.addEventListener('touchend', end); sh.addEventListener('touchcancel', end);
 }
 
 function closeSheet() { $('sheet').hidden = true; overlay.marker = null; state.series = null; redraw(); }
@@ -310,7 +345,7 @@ function activeSeries() { return useMb && state.mb ? state.mb : state.series; }
 function showSource() {
   const mbOn = useMb && state.mb;
   const src = mbOn ? 'meteoblue IA' : F.m.label.split(' ')[0] + (useMb ? ' (meteoblue indisponible ici)' : '');
-  $('sheet-sub').textContent = `${state.subBase} · ${src} · heure de Nouméa`;
+  $('sheet-sub').textContent = `${state.subBase} · ${src}`;
   table.render(F, activeSeries(), state.pt);
 }
 
@@ -420,6 +455,7 @@ async function init() {
     state.iso = !state.iso; overlay.showIso = state.iso; e.currentTarget.classList.toggle('on', state.iso); redraw();
   });
   $('sheet-close').addEventListener('click', closeSheet);
+  initSheetSwipe();
   pushUnits();
   if (NATIVE) {
     $('btn-widget').hidden = false;
