@@ -21,13 +21,14 @@ export function sunUp(ms, lat, lon) {
 /** Catégorie de ciel : { sky: clear|few|part|over|none, rain: 0..3, night }. tcc en %, rate en mm/h. */
 export function classify(tcc, rate, night, mm = NaN) {
   const r = Number.isFinite(rate) ? rate : 0;
-  // même seuil que la colonne « Pluie » du tableau (0,1 mm sur l'intervalle) : pas de soleil pur quand de la pluie est affichée
-  const rain = r >= 4 ? 3 : r >= 1 ? 2 : (r >= 0.15 || mm >= 0.1) ? 1 : 0;
+  // `trace` suit la colonne « Pluie » du tableau (0,1 mm sur l'intervalle)
+  const rain = r >= 4 ? 3 : r >= 1 ? 2 : r >= 0.15 ? 1 : 0;
+  const trace = !rain && mm >= 0.1;                                // trace de pluie : ciel inchangé + petite goutte
   let sky;
   if (!Number.isFinite(tcc)) sky = rain ? 'over' : 'none';
   else sky = tcc < 15 ? 'clear' : tcc < 40 ? 'few' : tcc < 72 ? 'part' : 'over';
   if (rain && sky === 'clear') sky = 'few';                      // de la pluie sans nuage n'existe pas
-  return { sky, rain, night: !!night };
+  return { sky, rain, night: !!night, trace };
 }
 
 export const SKY_LABEL = {
@@ -51,8 +52,8 @@ const drops = (n, y = 0) => {
 };
 
 /** SVG du pictogramme (32×32) pour une catégorie renvoyée par classify(). */
-export function skySvg({ sky, rain, night }) {
-  if (sky === 'none') return '';
+export function skySvg({ sky, rain, night, trace }) {
+  if (sky === 'none' && !trace) return '';
   const body = night ? moon : sun;
   let g = '';
   if (rain) {
@@ -65,12 +66,13 @@ export function skySvg({ sky, rain, night }) {
   else if (sky === 'few') g = body(night ? 'translate(0 -1) scale(.72)' : 'translate(-1.5 -2) scale(.72)') + cloud('translate(3.5 0) scale(.78) translate(4 6.5)');
   else if (sky === 'part') g = body(night ? 'translate(0 -1) scale(.72)' : 'translate(-1.5 -2) scale(.72)') + cloud('translate(1.5 0)');
   else g = cloud('translate(-3.5 -5) scale(.85)', '#9fb0bf') + cloud('translate(1 0)');
+  if (trace) g += '<path d="M26 19.2c-1.5 2.2-2.6 3.6-2.6 5.2a2.6 2.6 0 0 0 5.2 0c0-1.6-1.100-3-2.600-5.200z" fill="#4db8ff"/>';
   return `<svg class="wx" viewBox="0 0 32 32" aria-hidden="true">${g}</svg>`;
 }
 
 /** Libellé lisible d'une catégorie (info-bulle). */
-export function skyText({ sky, rain, night }) {
-  if (sky === 'none') return '';
+export function skyText({ sky, rain, night, trace }) {
+  if (sky === 'none' && !trace) return '';
   const base = sky === 'clear' && night ? 'Ciel dégagé (nuit)' : SKY_LABEL[sky];
-  return rain ? `${base} · ${RAIN_LABEL[rain].toLowerCase()}` : base;
+  return rain ? `${base} · ${RAIN_LABEL[rain].toLowerCase()}` : trace ? `${base} · traces de pluie` : base;
 }
