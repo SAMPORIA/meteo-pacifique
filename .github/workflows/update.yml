@@ -1,9 +1,13 @@
 name: Mise à jour météo
 
 # GFS (00/06/12/18 UTC) est complet ~4 h 30 plus tard ; ECMWF (00/12 UTC) ~8 h plus tard.
+# AROME NC (runs 00/06/12/18 UTC) n'est complet que 7 à 10 h après l'heure du run, et les
+# trajectoires de cyclones ECMWF tombent elles aussi à heure variable : on passe donc toutes
+# les 3 h (xx:45 UTC) pour les récupérer au plus tôt. Les autres modèles sont simplement
+# retéléchargés (le site est reconstruit en entier à chaque passage).
 on:
   schedule:
-    - cron: '45 4,10,16,22 * * *'
+    - cron: '45 1,4,7,10,13,16,19,22 * * *'
   workflow_dispatch:
 
 permissions:
