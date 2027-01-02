@@ -3,8 +3,10 @@ name: Mise à jour météo
 # GFS (00/06/12/18 UTC) est complet ~4 h 30 plus tard ; ECMWF (00/12 UTC) ~8 h plus tard.
 # AROME NC (runs 00/06/12/18 UTC) n'est complet que 7 à 10 h après l'heure du run, et les
 # trajectoires de cyclones ECMWF tombent elles aussi à heure variable : on passe donc toutes
-# les 3 h (xx:45 UTC) pour les récupérer au plus tôt. Les autres modèles sont simplement
-# retéléchargés (le site est reconstruit en entier à chaque passage).
+# les 3 h (xx:45 UTC) pour les récupérer au plus tôt.
+# Le site est reconstruit en entier à chaque passage, mais les données du passage précédent sont
+# reprises depuis le cache Actions : chaque script saute son modèle si le run est déjà là et
+# ne télécharge que ce qui est nouveau.
 on:
   schedule:
     - cron: '45 1,4,7,10,13,16,19,22 * * *'
@@ -34,6 +36,15 @@ jobs:
 
       - run: pip install -r pipeline/requirements.txt
 
+      # Reprend le dossier de données du dernier passage (la clé ne correspond jamais exactement :
+      # on veut toujours l'entrée la plus récente commençant par « data- »).
+      - name: Reprendre les données du passage précédent
+        uses: actions/cache/restore@v4
+        with:
+          path: public/data
+          key: data-reprise
+          restore-keys: data-
+
       - name: GFS (NOAA)
         run: python pipeline/gfs.py --out public/data
 
@@ -60,6 +71,21 @@ jobs:
       - name: Trajectoires de cyclones (ECMWF)
         continue-on-error: true
         run: python pipeline/tracks.py --out public/data
+
+      # Ne garde que le run courant de chaque modèle, puis mémorise le dossier si quelque chose a changé
+      # (la clé est l'empreinte des manifestes : une entrée de cache par état distinct des données).
+      - name: Ménage et empreinte des données
+        id: sig
+        run: |
+          python pipeline/prune.py --out public/data
+          echo "key=data-$(python pipeline/prune.py --out public/data --signature)" >> "$GITHUB_OUTPUT"
+
+      - name: Mémoriser les données
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: public/data
+          key: ${{ steps.sig.outputs.key }}
 
       - uses: actions/setup-node@v4
         with:

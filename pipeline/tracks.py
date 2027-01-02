@@ -203,6 +203,16 @@ def main() -> int:
     run = datetime.strptime(a.run, "%Y%m%d%H").replace(tzinfo=timezone.utc) if a.run else latest_run(s)
     print("run", run, file=sys.stderr)
 
+    # Fichier repris du run précédent (cache du workflow) : rien à refaire si c'est le même run.
+    prev = Path(a.out) / "tracks.json"
+    if prev.exists() and not a.run:
+        try:
+            if json.loads(prev.read_text("utf-8")).get("run_id") == run.strftime("%Y%m%d%H"):
+                print(f"Run {run:%Y%m%d%H} déjà publié.", file=sys.stderr)
+                return 0
+        except json.JSONDecodeError:
+            pass
+
     oper = read_file(s.get(file_url(run, "oper"), timeout=120).content)
     enfo = read_file(s.get(file_url(run, "enfo"), timeout=180).content)
 
