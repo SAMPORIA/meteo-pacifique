@@ -37,13 +37,13 @@ jobs:
       - run: pip install -r pipeline/requirements.txt
 
       # Reprend le dossier de données du dernier passage (la clé ne correspond jamais exactement :
-      # on veut toujours l'entrée la plus récente commençant par « data- »).
+      # on veut toujours l'entrée la plus récente commençant par « data2- » ; le préfixe a changé quand les données sont passées à l échelle 0,1 avec nébulosité, pour ne pas reprendre l ancien format).
       - name: Reprendre les données du passage précédent
         uses: actions/cache/restore@v4
         with:
           path: public/data
-          key: data-reprise
-          restore-keys: data-
+          key: data2-reprise
+          restore-keys: data2-
 
       - name: GFS (NOAA)
         run: python pipeline/gfs.py --out public/data
@@ -78,7 +78,7 @@ jobs:
         id: sig
         run: |
           python pipeline/prune.py --out public/data
-          echo "key=data-$(python pipeline/prune.py --out public/data --signature)" >> "$GITHUB_OUTPUT"
+          echo "key=data2-$(python pipeline/prune.py --out public/data --signature)" >> "$GITHUB_OUTPUT"
 
       - name: Mémoriser les données
         continue-on-error: true
