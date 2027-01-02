@@ -31,15 +31,43 @@ export class Forecast {
 
   url(h) { return `${this.base}${this.m.path.replace('{hhh}', pad3(h))}?v=${this.m.run_id}`; }
 
+  /** Cache navigateur persistant (Cache Storage) : un run déjà reçu ne se retélécharge pas d'une visite à l'autre. */
+  _store() {
+    if (!this._storeP) {
+      this._storeP = (async () => {
+        try {
+          if (!('caches' in globalThis)) return null;
+          const pre = `meteo-${this.m.model}-`, name = pre + this.m.run_id;
+          for (const k of await caches.keys()) if (k.startsWith(pre) && k !== name) await caches.delete(k);   // anciens runs
+          return await caches.open(name);
+        } catch { return null; }
+      })();
+    }
+    return this._storeP;
+  }
+
+  async _download(u) {
+    // Dans l'APK, Android retire l'extension .gz des fichiers embarqués : on retente sans elle.
+    let r = await fetch(u);
+    if (!r.ok && u.includes('.gz')) r = await fetch(u.replace('.gz', ''));
+    return r;
+  }
+
   _getRaw(h) {
     if (!this._raw.has(h)) {
-      // Dans l'APK, Android retire l'extension .gz des fichiers embarqués : on retente sans elle.
       const u = this.url(h);
-      const p = fetch(u).then((r) => (r.ok || !u.includes('.gz') ? r : fetch(u.replace('.gz', ''))))
-        .then((r) => {
+      const p = (async () => {
+        const store = await this._store();
+        let r = store ? await store.match(u).catch(() => null) : null;
+        if (!r) {
+          r = await this._download(u);
           if (!r.ok) throw new Error(`f${pad3(h)} : HTTP ${r.status}`);
-          return r.arrayBuffer();
-        }).then((b) => { this.loaded++; return b; });
+          if (store) store.put(u, r.clone()).catch(() => {});
+        }
+        const b = await r.arrayBuffer();
+        this.loaded++;
+        return b;
+      })();
       p.catch(() => this._raw.delete(h));
       this._raw.set(h, p);
     }
@@ -138,17 +166,23 @@ export class Forecast {
     return w < 0.5 ? a : b;
   }
 
-  /** Précharge toutes les échéances (octets compressés) avec 3 téléchargements simultanés. */
-  async prefetchAll(onProgress, cancelled = () => false) {
-    const queue = [...this.hours];
+  /** Précharge toutes les échéances (octets compressés), en commençant par celles proches de l'heure affichée. */
+  async prefetchAll(onProgress, cancelled = () => false, getT = () => 0, workers = 4) {
+    const rest = new Set(this.hours);
+    const next = () => {
+      const t = getT();
+      let best = null, bs = Infinity;
+      for (const h of rest) { const s = h >= t ? h - t : 1000 + (t - h); if (s < bs) { bs = s; best = h; } }
+      if (best !== null) rest.delete(best);
+      return best;
+    };
     const worker = async () => {
-      while (queue.length && !cancelled()) {
-        const h = queue.shift();
+      for (let h = next(); h !== null && !cancelled(); h = next()) {
         try { await this._getRaw(h); } catch { /* réessayé à la demande */ }
         onProgress?.(this.loaded / this.hours.length);
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all(Array.from({ length: workers }, worker));
   }
 
   /** Interpolation bilinéaire d'une grille en (lon, lat). */
@@ -171,7 +205,7 @@ export class Forecast {
 
   /** Série temporelle complète en un point (toutes les échéances). */
   async series(lon, lat) {
-    const out = { hours: this.hours, wind: [], gust: [], pres: [], rain: [], mm: [], dir: [], temp: [] };
+    const out = { hours: this.hours, wind: [], gust: [], pres: [], rain: [], mm: [], dir: [], temp: [], tcc: [] };
     const g = this.g, n = this.n;
     const x = (((lon - g.lon0) % 360) + 360) % 360 / g.dlon, y = (g.lat0 - lat) / g.dlat;
     const i = Math.min(Math.floor(x), g.ni - 2), j = Math.min(Math.floor(y), g.nj - 2);
@@ -197,6 +231,7 @@ export class Forecast {
       out.mm.push(mm);                                   // mm sur l'intervalle
       out.rain.push(mm / dt);                            // mm/h moyens
       out.temp.push(interp(arr, vi.t2m));
+      out.tcc.push(vi.tcc === undefined ? NaN : interp(arr, vi.tcc));     // nébulosité % (runs publiés avant son ajout : absente)
     }
     return out;
   }

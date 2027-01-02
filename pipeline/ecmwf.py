@@ -28,8 +28,9 @@ KEYS = {
     "t2m": ("2t", "heightAboveGround", 2),
     "u850": ("u", "isobaricInhPa", 850),
     "v850": ("v", "isobaricInhPa", 850),
+    "tcc": ("tcc", "entireAtmosphere", 0),
 }
-SFC = {"msl", "10u", "10v", "10fg", "tp", "2t"}
+SFC = {"msl", "10u", "10v", "10fg", "tp", "2t", "tcc"}
 
 
 def hours_list(max_hours: int) -> list[int]:
@@ -111,6 +112,9 @@ def main() -> int:
         raw = list(pool.map(lambda h: fetch_step(run, h), hours))
     print(f"Téléchargé {sum(len(b) for b in raw) / 1e6:.0f} Mo en {time.time() - t0:.0f} s")
     decoded = [gfs.decode(b) for b in raw]
+    for d, _ in decoded:                       # nébulosité : fraction 0-1 chez ECMWF -> %
+        if KEYS["tcc"] in d["fields"]:
+            d["fields"][KEYS["tcc"]] = d["fields"][KEYS["tcc"]] * 100.0
     # les rafales n'existent pas à l'échéance 0 : on reprend celles de +3 h
     g = KEYS["gust"]
     if g in decoded[1][0]["fields"]:

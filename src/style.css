@@ -107,11 +107,25 @@ button:active { transform: scale(0.96); }
 #tablewrap td.pr { color: var(--dim); font-size: 12px; }
 #tablewrap td b { font-weight: 650; }
 #tablewrap .r-dir td { font-size: 17px; color: #cfe6f5; }
+#tablewrap tr.r-sky { height: 36px; }
+#tablewrap td.sk { padding: 2px 0; }
+#tablewrap svg.wx { display: block; width: 28px; height: 28px; margin: 0 auto; }
+#daystrip .d-pic { display: block; height: 30px; margin: 1px 0; }
+#daystrip svg.wx { width: 30px; height: 30px; }
 #tablewrap .arrow { display: inline-block; line-height: 1; }
 #tablewrap td.now { box-shadow: inset 2px 0 0 #fff, inset -2px 0 0 #fff; }
 #tablewrap td.now-top { box-shadow: inset 2px 2px 0 #fff, inset -2px 0 0 #fff; border-radius: 8px 8px 0 0; }
 #tablewrap td.now-bot { box-shadow: inset 2px -2px 0 #fff, inset -2px 0 0 #fff; border-radius: 0 0 8px 8px; }
-@media (min-width: 760px) { #sheet { height: 470px; } }
+@media (min-width: 760px) { #sheet { height: 520px; } }
+/* grand écran : la fiche prend presque toute la largeur (comme Windy) pour voir beaucoup d'échéances d'un coup */
+@media (min-width: 1000px) {
+  #sheet { width: min(1500px, calc(100% - 24px)); height: min(520px, 78%); padding-left: 16px; padding-right: 16px; }
+  #daystrip { gap: 8px; }
+  #daystrip button { min-width: 100px; }
+  #tablewrap td { min-width: 50px; }
+  #tablewrap td.wide { min-width: 56px; }
+  #tablewrap table { min-width: 100%; }
+}
 
 /* ---- recherche ---- */
 #search { position: absolute; left: 10px; right: 64px; top: calc(var(--safe-t) + 8px); z-index: 8; }

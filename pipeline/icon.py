@@ -25,7 +25,8 @@ from scipy.spatial import cKDTree
 import gfs
 
 BASE = "https://opendata.dwd.de/weather/nwp/v1/m/icon/p"
-VAR_DIRS = {"prmsl": "PMSL", "u10": "U_10M", "v10": "V_10M", "gust": "VMAX_10M", "t2m": "T_2M", "precip": "TOT_PREC"}
+VAR_DIRS = {"prmsl": "PMSL", "u10": "U_10M", "v10": "V_10M", "gust": "VMAX_10M", "t2m": "T_2M", "precip": "TOT_PREC",
+            "tcc": "CLCT"}                                   # nébulosité totale (%), pour les pictogrammes
 KEYS = {k: (k,) for k in VAR_DIRS if k != "precip"}      # clés internes des champs
 
 
@@ -37,11 +38,11 @@ def url(var_dir: str, run: datetime, hour: int) -> str:
     return f"{BASE}/{var_dir}/r/{run:%Y-%m-%dT%H}%3A00/s/PT{hour:03d}H00M.grib2"
 
 
-def get(session: requests.Session, u: str) -> bytes:
+def get(session: requests.Session, u: str, tries: int = 4, timeout: int = 180) -> bytes:
     last: Exception | None = None
-    for attempt in range(4):
+    for attempt in range(tries):
         try:
-            r = session.get(u, timeout=180)
+            r = session.get(u, timeout=timeout)
             r.raise_for_status()
             return r.content
         except Exception as exc:  # noqa: BLE001
@@ -128,6 +129,12 @@ def main() -> int:
         fields = {}
         for vid, vdir in VAR_DIRS.items():
             if vid == "precip" or (vid == "gust" and h == 0):   # pas de rafales à l'échéance 0
+                continue
+            if vid == "tcc":                                    # facultatif : sans nébulosité, le reste reste publié
+                try:
+                    fields[KEYS[vid]] = regrid(values_of(get(s, url(vdir, run, h), tries=2, timeout=90)))
+                except Exception:  # noqa: BLE001
+                    pass
                 continue
             fields[KEYS[vid]] = regrid(values_of(get(s, url(vdir, run, h))))
         precip = {(0, h): regrid(values_of(get(s, url("TOT_PREC", run, h))))} if h > 0 else {}

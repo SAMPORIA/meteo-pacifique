@@ -41,15 +41,18 @@ def default_hours(max_hours: int) -> list[int]:
 
 # id, (shortName, typeOfLevel, level), échelle, décalage, unité
 # valeur stockée = round((valeur_physique + offset) * scale)
+# Échelle 10 (0,1 unité) : assez fin pour le vent, la pression et la température, et ~38 % plus léger après gzip
+# qu'à l'échelle 100. Le front lit l'échelle dans le manifeste : l'ordre et l'échelle peuvent changer sans casser l'appli.
 VARS = [
-    ("prmsl", ("prmsl", "meanSea", 0), 100, -900.0, "hPa"),       # stocké (hPa - 900) x 100 : 0,01 hPa de précision
-    ("u10", ("10u", "heightAboveGround", 10), 100, 0.0, "m/s"),
-    ("v10", ("10v", "heightAboveGround", 10), 100, 0.0, "m/s"),
-    ("gust", ("gust", "surface", 0), 100, 0.0, "m/s"),
-    ("precip", ("tp", "surface", 0), 100, 0.0, "mm"),            # mm sur l'intervalle
-    ("t2m", ("2t", "heightAboveGround", 2), 100, 0.0, "°C"),
-    ("u850", ("u", "isobaricInhPa", 850), 100, 0.0, "m/s"),
-    ("v850", ("v", "isobaricInhPa", 850), 100, 0.0, "m/s"),
+    ("prmsl", ("prmsl", "meanSea", 0), 10, -900.0, "hPa"),        # stocké (hPa - 900) x 10 : 0,1 hPa de précision
+    ("u10", ("10u", "heightAboveGround", 10), 10, 0.0, "m/s"),
+    ("v10", ("10v", "heightAboveGround", 10), 10, 0.0, "m/s"),
+    ("gust", ("gust", "surface", 0), 10, 0.0, "m/s"),
+    ("precip", ("tp", "surface", 0), 100, 0.0, "mm"),            # mm sur l'intervalle (0,01 mm : la pluie faible compte)
+    ("t2m", ("2t", "heightAboveGround", 2), 10, 0.0, "°C"),
+    ("u850", ("u", "isobaricInhPa", 850), 10, 0.0, "m/s"),
+    ("v850", ("v", "isobaricInhPa", 850), 10, 0.0, "m/s"),
+    ("tcc", ("tcc", "atmosphere", 0), 1, 0.0, "%"),               # nébulosité totale 0-100 % (pictogrammes du tableau)
 ]
 MISSING = -32768
 
@@ -75,9 +78,9 @@ def fetch_nomads(run: datetime, hour: int, session: requests.Session) -> bytes:
         "dir": f"/gfs.{run:%Y%m%d}/{run:%H}/atmos",
         "file": f"gfs.t{run:%H}z.pgrb2.0p25.f{hour:03d}",
         "var_PRMSL": "on", "var_UGRD": "on", "var_VGRD": "on", "var_GUST": "on",
-        "var_APCP": "on", "var_TMP": "on",
+        "var_APCP": "on", "var_TMP": "on", "var_TCDC": "on",
         "lev_mean_sea_level": "on", "lev_10_m_above_ground": "on",
-        "lev_2_m_above_ground": "on", "lev_surface": "on", "lev_850_mb": "on",
+        "lev_2_m_above_ground": "on", "lev_surface": "on", "lev_850_mb": "on", "lev_entire_atmosphere": "on",
         "subregion": "", "toplat": TOP, "bottomlat": BOTTOM, "leftlon": LEFT, "rightlon": RIGHT,
     }
     r = session.get(NOMADS, params=params, timeout=120)
@@ -89,7 +92,8 @@ def fetch_nomads(run: datetime, hour: int, session: requests.Session) -> bytes:
 
 WANTED_IDX = re.compile(
     r":(PRMSL:mean sea level|UGRD:10 m above ground|VGRD:10 m above ground|GUST:surface"
-    r"|APCP:surface|TMP:2 m above ground|UGRD:850 mb|VGRD:850 mb):"
+    r"|APCP:surface|TMP:2 m above ground|UGRD:850 mb|VGRD:850 mb"
+    r"|TCDC:entire atmosphere:(?:anl|\d+ hour fcst)):"       # nébulosité instantanée (pas la moyenne)
 )
 
 
@@ -168,6 +172,8 @@ def decode(grib: bytes) -> tuple[dict, dict]:
             key = (get("shortName"), get("typeOfLevel"), int(get("level")))
             if key[0] == "tp":
                 precip[(int(get("startStep")), int(get("endStep")))] = values
+            elif key[0] == "tcc":
+                fields.setdefault(key, values)      # NOMADS renvoie l'instantané puis la moyenne : on garde le premier
             else:
                 fields[key] = values
         finally:

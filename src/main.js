@@ -238,7 +238,7 @@ async function openPoint(lon, lat, place = null) {
     state.series = await F.series(lon, lat);
     state.mbDoc = await loadMeteoblue([...(REMOTE ? [`${REMOTE}meteoblue/places.json`] : []), `${BASE}data/meteoblue/places.json`]);
     const mp = nearest(state.mbDoc, lon, lat);
-    state.mb = mp ? align(F, state.series.hours, mp) : null;
+    state.mb = mp ? align(F, state.series.hours, mp, state.series) : null;
     showSource();
     table.highlight(state.t);
     paintMeteogram();
@@ -282,7 +282,7 @@ function toast(msg) {
 function onUnitsChanged() {
   pushUnits();
   buildLegend();
-  if (state.series) { table.render(F, activeSeries()); table.highlight(state.t, false); paintMeteogram(); }
+  if (state.series) { table.render(F, activeSeries(), state.pt); table.highlight(state.t, false); paintMeteogram(); }
 }
 
 /** Série affichée dans le tableau et les courbes : meteoblue IA si choisie et disponible ici, sinon le modèle. */
@@ -293,7 +293,7 @@ function showSource() {
   const mbOn = useMb && state.mb;
   const src = mbOn ? 'meteoblue IA' : F.m.label.split(' ')[0] + (useMb ? ' (meteoblue indisponible ici)' : '');
   $('sheet-sub').textContent = `${state.subBase} · ${src} · heure de Nouméa`;
-  table.render(F, activeSeries());
+  table.render(F, activeSeries(), state.pt);
 }
 
 // ---------------------------------------------------------------- recherche ----
@@ -482,7 +482,7 @@ async function init() {
 function startPrefetch() {
   const f = F, bar = $('loadbar');
   bar.style.opacity = 1; bar.firstElementChild.style.width = '0';
-  f.prefetchAll((p) => { if (f === F) bar.firstElementChild.style.width = `${Math.round(p * 100)}%`; }, () => f !== F)
+  f.prefetchAll((p) => { if (f === F) bar.firstElementChild.style.width = `${Math.round(p * 100)}%`; }, () => f !== F, () => state.t)
     .then(() => { if (f === F) bar.style.opacity = 0.3; });
 }
 

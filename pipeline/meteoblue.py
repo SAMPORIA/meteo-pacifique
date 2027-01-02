@@ -93,6 +93,8 @@ def parse(resp: dict) -> dict:
         "dir": clean(col("winddirection"), 0),
         "rain": clean(col("precipitation")),
         "pres": clean(pres, 0),
+        # pictogramme meteoblue (1-17) : sert à déduire la nébulosité du ciel affiché dans le tableau
+        "code": [None if x is None else int(x) for x in col("pictocode")],
     }
     # l'heure doit être régulière (1 h) : sinon on refuse plutôt que de décaler les colonnes
     steps = {round((b - a) / 3.6e6, 3) for a, b in zip(times, times[1:])}

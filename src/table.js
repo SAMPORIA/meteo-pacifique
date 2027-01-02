@@ -2,6 +2,7 @@
 import { LAYERS } from './layers.js';
 import { localDate } from './meteogram.js';
 import { fmt, label } from './units.js';
+import { classify, skySvg, skyText, sunUp } from './sky.js';
 
 const JOURS_LONG = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
 const JOURS = ['DIM.', 'LUN.', 'MAR.', 'MER.', 'JEU.', 'VEN.', 'SAM.'];
@@ -23,7 +24,8 @@ export class DetailTable {
     this.current = null;
   }
 
-  render(F, s) {
+  /** loc = { lon, lat } du lieu : sert à savoir s'il fait jour (soleil / lune). */
+  render(F, s, loc = null) {
     this.F = F;
     const n = s.hours.length;
     const local = s.hours.map((h) => localDate(F.runMs, h));
@@ -33,10 +35,12 @@ export class DetailTable {
     const days = [];
     s.hours.forEach((h, i) => {
       let d = days[days.length - 1];
-      if (!d || d.key !== dayKey[i]) { d = { key: dayKey[i], first: h, date: local[i], tmin: Infinity, tmax: -Infinity, rain: 0, gust: -Infinity }; days.push(d); }
+      if (!d || d.key !== dayKey[i]) { d = { key: dayKey[i], first: h, date: local[i], tmin: Infinity, tmax: -Infinity, rain: 0, gust: -Infinity, cs: 0, cn: 0, rmax: 0 }; days.push(d); }
       if (Number.isFinite(s.temp[i])) { d.tmin = Math.min(d.tmin, s.temp[i]); d.tmax = Math.max(d.tmax, s.temp[i]); }
       if (Number.isFinite(s.mm[i])) d.rain += s.mm[i];
       if (Number.isFinite(s.gust[i])) d.gust = Math.max(d.gust, s.gust[i]);
+      if (Number.isFinite(s.rain[i])) d.rmax = Math.max(d.rmax, s.rain[i]);
+      if (Number.isFinite(s.tcc?.[i]) && (!loc || sunUp(F.runMs + h * 3.6e6, loc.lat, loc.lon))) { d.cs += s.tcc[i]; d.cn++; }
     });
     this.dayStrip.innerHTML = days.map((d) => {
       // jour sans aucune valeur (ex. meteoblue avant son début) : « – » plutôt que ±Infinity
@@ -44,15 +48,18 @@ export class DetailTable {
       if (d.gust === -Infinity) d.gust = NaN;
       const r = d.rain;
       const rainTxt = r >= 0.5 ? `<i class="d-rain">${r < 10 ? r.toFixed(1) : Math.round(r)} mm</i>` : '<i class="d-rain none">&nbsp;</i>';
-      return `<button data-h="${d.first}" style="--c:${tint(byId.wind, d.gust, 0.9)}">
+      // pictogramme du jour : nébulosité moyenne de la journée + pluie cumulée (au moins 1 mm = jour de pluie)
+      const dayPic = classify(d.cn ? d.cs / d.cn : NaN, r >= 15 ? Math.max(d.rmax, 4) : r >= 5 ? Math.max(d.rmax, 1) : r >= 1 ? Math.max(d.rmax, 0.2) : 0, false);
+      return `<button data-h="${d.first}" style="--c:${tint(byId.wind, d.gust, 0.9)}" title="${skyText(dayPic)}">
         <span class="d-name">${JOURS[d.date.getUTCDay()]}</span>
         <span class="d-date">${d.date.getUTCDate()}</span>
+        <span class="d-pic">${skySvg(dayPic)}</span>
         <b>${fmt('temp', d.tmax)}°</b><span class="d-min">${fmt('temp', d.tmin)}°</span>
         ${rainTxt}<em>${fmt('wind', d.gust)} ${label('wind')}</em></button>`;
     }).join('');
 
     // ---- tableau ----
-    const rows = { day: '', hour: '', temp: '', rain: '', wind: '', gust: '', dir: '', pres: '' };
+    const rows = { day: '', hour: '', sky: '', temp: '', rain: '', wind: '', gust: '', dir: '', pres: '' };
     let i = 0;
     while (i < n) {
       let j = i; while (j + 1 < n && dayKey[j + 1] === dayKey[i]) j++;
@@ -65,6 +72,9 @@ export class DetailTable {
       const cls = `c${first ? ' first' : ''}${k && s.hours[k] - s.hours[k - 1] > 3 ? ' wide' : ''}`;
       const td = (content, style = '', extra = '') => `<td class="${cls} ${extra}" data-h="${h}" style="${style}">${content}</td>`;
       rows.hour += td(String(local[k].getUTCHours()), '', 'hr');
+      const night = loc ? !sunUp(F.runMs + h * 3.6e6, loc.lat, loc.lon) : false;
+      const cat = classify(s.tcc?.[k], s.rain[k], night);
+      rows.sky += td(skySvg(cat), '', 'sk').replace('<td ', `<td title="${skyText(cat)}" `);
       rows.temp += td(`<b>${fmt('temp', s.temp[k])}°</b>`, `background:${tint(byId.temp, s.temp[k], 0.35)}`);
       const mm = s.mm[k];
       rows.rain += td(Number.isFinite(mm) && mm >= 0.1 ? (mm < 10 ? mm.toFixed(1) : String(Math.round(mm))) : '', `background:${tint(byId.rain, s.rain[k], 0.85)}`);
@@ -77,6 +87,7 @@ export class DetailTable {
     this.wrap.innerHTML = `<table>
       <tr class="r-day"><th class="rl"></th>${rows.day}</tr>
       <tr class="r-hour">${lab('h', 'Nouméa')}${rows.hour}</tr>
+      <tr class="r-sky">${lab('Ciel', '')}${rows.sky}</tr>
       <tr>${lab('Temp.', label('temp'))}${rows.temp}</tr>
       <tr>${lab('Pluie', 'mm')}${rows.rain}</tr>
       <tr>${lab('Vent', label('wind'))}${rows.wind}</tr>

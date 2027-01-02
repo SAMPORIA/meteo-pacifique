@@ -2,7 +2,7 @@
 """AROME Outre-mer Nouvelle-Calédonie 0,025° (Météo-France, licence ouverte v2) -> mêmes fichiers que gfs.py.
 
 Source : https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt/<run>/arome-om/NCALED/0025/SP1/
-Paquet SP1 = vent 10 m, rafales, pression mer, T 2 m, pluie cumulée. Runs de 00/06/12/18 UTC
+Paquet SP1 = vent 10 m, rafales, pression mer, T 2 m, pluie cumulée ; SP2 = nuages bas/moyens/hauts (-> nébulosité totale). Runs de 00/06/12/18 UTC
 jusqu'à +48 h (les runs de 03/09/15/21 UTC sont courts : ignorés). Domaine 158,5-171,5°E / 13,75-26°S.
 Pas de vent à 850 hPa ici : la couche « Vent 1500 m » est masquée quand AROME est choisi.
 """
@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import requests
 
 import gfs
@@ -27,7 +28,9 @@ KEYS = {
     "v10": ("10v", "heightAboveGround", 10),
     "gust": ("max_i10fg", "heightAboveGround", 10),
     "t2m": ("2t", "heightAboveGround", 2),
+    "tcc": ("tcc", "atmosphere", 0),            # calculée à partir de SP2 (nuages bas, moyens, hauts)
 }
+CLOUD = [("lcc", "surface", 0), ("mcc", "surface", 0), ("hcc", "surface", 0)]
 
 
 def hours_list(step: int, max_hours: int = 48) -> list[int]:
@@ -37,9 +40,9 @@ def hours_list(step: int, max_hours: int = 48) -> list[int]:
     return list(range(0, max_hours + 1, step))
 
 
-def url(run: datetime, hour: int) -> str:
+def url(run: datetime, hour: int, pack: str = "SP1") -> str:
     r = f"{run:%Y-%m-%dT%H}:00:00Z"
-    return f"{BASE}/{r}/arome-om/NCALED/0025/SP1/arome-om-NCALED__0025__SP1__{hour:03d}H__{r}.grib2"
+    return f"{BASE}/{r}/arome-om/NCALED/0025/{pack}/arome-om-NCALED__0025__{pack}__{hour:03d}H__{r}.grib2"
 
 
 def latest_complete_run(last_hour: int, session: requests.Session) -> datetime:
@@ -65,7 +68,14 @@ def fetch_step(run: datetime, hour: int) -> bytes:
             r.raise_for_status()
             if not r.content.startswith(b"GRIB"):
                 raise RuntimeError("réponse non GRIB")
-            return r.content
+            out = r.content
+            try:                                   # SP2 (nuages) : facultatif, sans lui le reste est publié
+                c = s.get(url(run, hour, "SP2"), timeout=120)
+                if c.ok and c.content.startswith(b"GRIB"):
+                    out += c.content
+            except requests.RequestException:
+                pass
+            return out
         except Exception as exc:  # noqa: BLE001
             last = exc
             time.sleep(3 + 4 * attempt)
@@ -103,6 +113,15 @@ def main() -> int:
         raw = list(pool.map(lambda h: fetch_step(run, h), hours))
     print(f"Téléchargé en {time.time() - t0:.0f} s")
     decoded = [gfs.decode(b) for b in raw]
+    for d, _ in decoded:                           # nébulosité totale = recouvrement aléatoire des 3 étages (0-100 %)
+        f = d["fields"]
+        if all(k in f for k in CLOUD):
+            clear = np.ones_like(f[CLOUD[0]])
+            for k in CLOUD:
+                clear = clear * (1.0 - np.clip(f[k], 0, 100) / 100.0)
+            f[KEYS["tcc"]] = (1.0 - clear) * 100.0
+    if KEYS["tcc"] not in decoded[0][0]["fields"] and KEYS["tcc"] in decoded[1][0]["fields"]:
+        decoded[0][0]["fields"][KEYS["tcc"]] = decoded[1][0]["fields"][KEYS["tcc"]]   # pas de nuages à +0 h : on reprend +1 h
     # rafales absentes à l'échéance 0 : on reprend celles de +1 échéance
     g0, g1 = decoded[0][0]["fields"], decoded[1][0]["fields"]
     if KEYS["gust"] not in g0 and KEYS["gust"] in g1:
