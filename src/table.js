@@ -73,7 +73,7 @@ export class DetailTable {
       const td = (content, style = '', extra = '') => `<td class="${cls} ${extra}" data-h="${h}" style="${style}">${content}</td>`;
       rows.hour += td(String(local[k].getUTCHours()), '', 'hr');
       const night = loc ? !sunUp(F.runMs + h * 3.6e6, loc.lat, loc.lon) : false;
-      const cat = classify(s.tcc?.[k], s.rain[k], night);
+      const cat = classify(s.tcc?.[k], s.rain[k], night, s.mm[k]);
       rows.sky += td(skySvg(cat), '', 'sk').replace('<td ', `<td title="${skyText(cat)}" `);
       rows.temp += td(`<b>${fmt('temp', s.temp[k])}°</b>`, `background:${tint(byId.temp, s.temp[k], 0.35)}`);
       const mm = s.mm[k];

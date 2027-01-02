@@ -19,9 +19,10 @@ export function sunUp(ms, lat, lon) {
 }
 
 /** Catégorie de ciel : { sky: clear|few|part|over|none, rain: 0..3, night }. tcc en %, rate en mm/h. */
-export function classify(tcc, rate, night) {
+export function classify(tcc, rate, night, mm = NaN) {
   const r = Number.isFinite(rate) ? rate : 0;
-  const rain = r >= 4 ? 3 : r >= 1 ? 2 : r >= 0.15 ? 1 : 0;
+  // même seuil que la colonne « Pluie » du tableau (0,1 mm sur l'intervalle) : pas de soleil pur quand de la pluie est affichée
+  const rain = r >= 4 ? 3 : r >= 1 ? 2 : (r >= 0.15 || mm >= 0.1) ? 1 : 0;
   let sky;
   if (!Number.isFinite(tcc)) sky = rain ? 'over' : 'none';
   else sky = tcc < 15 ? 'clear' : tcc < 40 ? 'few' : tcc < 72 ? 'part' : 'over';
