@@ -279,6 +279,24 @@ function toast(msg) {
   setTimeout(() => t.remove(), 6000);
 }
 
+/** Bouton cible : centre la carte sur la position GPS et ouvre la prévision du lieu. */
+let locating = false;
+function locateMe() {
+  if (locating) return;
+  if (!navigator.geolocation) { toast('Localisation indisponible sur cet appareil.'); return; }
+  locating = true; $('btn-nc').classList.add('on');
+  navigator.geolocation.getCurrentPosition((pos) => {
+    locating = false; $('btn-nc').classList.remove('on');
+    const lon = pos.coords.longitude, lat = pos.coords.latitude;
+    map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 9) });
+    if (F.inDomain(lon, lat)) openPoint(lon, lat, null);
+    else toast('Vous êtes hors de la zone couverte par les prévisions.');
+  }, (err) => {
+    locating = false; $('btn-nc').classList.remove('on');
+    toast(err.code === 1 ? "Localisation refusée : autorisez la position pour l'appli dans les réglages du téléphone." : "Position introuvable : activez le GPS et réessayez.");
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+}
+
 function onUnitsChanged() {
   pushUnits();
   buildLegend();
@@ -389,7 +407,7 @@ async function init() {
   $('chips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setLayer(b.dataset.id); });
   initTimeline();
   $('play').addEventListener('click', () => togglePlay());
-  $('btn-nc').addEventListener('click', () => map.flyTo({ center: NC.center, zoom: NC.zoom }));
+  $('btn-nc').addEventListener('click', locateMe);
   $('btn-pac').addEventListener('click', () => {
     const zoom = Math.log2(((overlay.w / 86) * 360) / 512);
     map.flyTo({ center: [170, -22], zoom: Math.max(zoom, 1.6) });
